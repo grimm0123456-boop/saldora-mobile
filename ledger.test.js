@@ -49,3 +49,18 @@ test('Keep other banks and guard every used account index',()=>{
  assert.equal(relabel(p,[{src:0,dst:6}]),null)
  assert.equal(relabel({cards:['Halyk']},[]),null)
 })
+
+test('Separate deposits preserve card indexes and internal transfers',()=>{
+ const x=report([{...row,kind:'opening',amount:1000},{...row,kind:'transfer',dst:5},{...row,kind:'transfer',src:5,dst:2,amount:50},{...row,kind:'transfer',src:5,dst:4,amount:10}],'2026-03',['A','B','C','D','E','F'],[2,5])
+ assert.deepEqual(x.balances,[700,0,50,0,10,240])
+ assert.deepEqual([x.saved,x.returned,x.expense,x.available],[300,10,0,710])
+})
+test('Compare same weekdays across year boundary excluding future and transfers',()=>{
+ const {insight,accounts}=require('./ledger')
+ const entries=['2025-12-22','2025-12-26','2025-12-29','2026-01-01','2026-01-02'].map(day=>({...row,day,kind:'expense',category:'Такси'}))
+ const r=insight([...entries,{...row,day:'2026-01-01',kind:'transfer',dst:2}],accounts,[2],'2026-01-01','2026-01',true,0)
+ assert.deepEqual(r.bars,[300,0,0,300,0,0,0])
+ assert.equal(r.before.expense,300)
+ assert.equal(r.flexible[0][1],600)
+ assert.equal(insight(entries,accounts,[2],'2024-03-31','2024-03',false,0).until,'2024-02-29')
+})
