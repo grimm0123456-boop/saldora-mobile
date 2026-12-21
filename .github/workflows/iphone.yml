@@ -1,4 +1,4 @@
-name: SALDORA iPhone
+name: SALDORA iPhone · Wallet
 on:
   workflow_dispatch:
   push:
