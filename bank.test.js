@@ -1,0 +1,15 @@
+const test=require('node:test'),assert=require('node:assert/strict')
+const {parse,pdf,merchant,reconcile}=require('./bank')
+test('local categorization and privacy',()=>{
+ const p=parse('Kaspi.kz\nПокупка: 1 230,45 ₸\nMAGNUM\nДоступно: 100 ₸','2026-02-01')
+ assert.equal(p.amount,123045)
+ assert.equal(p.category,'Продукты')
+ assert.equal(parse('Покупка: 20 ₸ MAGNUM',p.day,{[merchant(p)]:'Кафе'}).category,'Кафе')
+ for(const s of ['Код покупки: 1234','Отказ. Покупка: 300 ₸','Перевод 100 ₸','Возврат покупки 30 ₸','Оплата: 50 ₸ и 2 ₸'])assert.equal(parse(s,p.day),undefined)
+})
+test('repeat purchases, manual transfers and invalid dates',()=>{
+ const {rows,skipped}=pdf('01.02.26 - 1 230,45 ₸ Покупка MAGNUM\n01.02.26 - 1 230,45 ₸ Покупка MAGNUM\n02.02.2026 + 30 ₸ Пополнение Зарплата\n31.02.26 - 22 ₸ Покупка KFC\n01.02.26 Перевод')
+ assert.equal(skipped,2)
+ assert.equal(rows[2].category,'Зарплата')
+ assert.deepEqual(reconcile(rows,[{...rows[0],src:0},{...rows[2],kind:'transfer',src:2,dst:0}],0).map(x=>x.selected),[false,true,false])
+})

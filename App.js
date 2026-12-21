@@ -1,5 +1,5 @@
 import React,{useState,useRef,useEffect} from 'react'
-import {View,Text,ScrollView,Pressable,TextInput,Alert,Modal,KeyboardAvoidingView,Platform,StatusBar,AppState,Animated,AccessibilityInfo,Switch,BackHandler,useColorScheme} from 'react-native'
+import {NativeModules,View,Text,ScrollView,Pressable,TextInput,Alert,Modal,KeyboardAvoidingView,Platform,StatusBar,AppState,Animated,AccessibilityInfo,Switch,BackHandler,useColorScheme} from 'react-native'
 import {SafeAreaProvider,SafeAreaView} from 'react-native-safe-area-context'
 import {openDatabaseSync} from 'expo-sqlite'
 import {LinearGradient} from 'expo-linear-gradient'
@@ -306,11 +306,134 @@ function Tracker({id,prefs,update,month,motion}){ const {ink,muted,blue,green,re
  </Panel>
 }
 
+const bankTools=require('./bank')
+const bridge=NativeModules.BankBridge
+function Bank({visible,db,read,setRows,accounts,ids}){
+ const {muted,green,blue,red,field}=usePalette()
+ const src=accounts.indexOf('Kaspi Gold')
+ const [status,state]=useState(0),[preview,show]=useState(null),[edit,change]=useState(null),[error,warn]=useState(''),[busy,wait]=useState(false)
+ const rules=()=>Object.fromEntries(db.getAllSync('SELECT * FROM bank_rules').map(x=>[x.name,x.category]))
+ function save(list){
+  report([...read(),...list.map(r=>({...r,src}))],today().slice(0,7),accounts,ids)
+  for(const r of list){
+   const {lastInsertRowId:id}=db.runSync('INSERT INTO entries(day,kind,src,amount,category,note) VALUES(?,?,?,?,?,?)',r.day,r.kind,src,r.amount,r.category,r.note)
+   db.runSync('INSERT OR REPLACE INTO bank_log VALUES(?,?)',id,bankTools.merchant(r))
+  }
+ }
+ useEffect(()=>{
+  if(!bridge||preview||busy)return
+  let live=true,running=false
+  async function check(){
+   if(!live||running||AppState.currentState!=='active')return
+   running=true
+   try{
+    const s=await bridge.status()
+    if(!live)return
+    state(s)
+    if(s!==3||src<0)return
+    const events=JSON.parse(await bridge.pending())
+    if(!live||!events.length)return
+    const saved=rules()
+    db.withTransactionSync(()=>{
+     for(const e of events){
+      if(!db.runSync('INSERT OR IGNORE INTO bank_seen VALUES(?)',e.key).changes)continue
+      const d=new Date(e.time)
+      const r=bankTools.parse(e.text,[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-'),saved)
+      if(!r)continue
+      const [item]=bankTools.reconcile([r],read(),src)
+      if(item.match||r.category==='Другое'||!/kaspi gold/i.test(e.text))
+       db.runSync('INSERT INTO bank_review VALUES(?,?,?)',e.key,src,JSON.stringify(r))
+      else save([r])
+     }
+    })
+    setRows(read())
+    await bridge.ack(JSON.stringify(Object.fromEntries(events.map(e=>[e.key,true]))))
+   }catch{if(live)warn('Не удалось обработать очередь. Проверьте доступ и историю.')}
+   finally{running=false}
+  }
+  check()
+  const timer=setInterval(check,5000),sub=AppState.addEventListener('change',check)
+  return ()=>{live=false;clearInterval(timer);sub.remove()}
+ },[src,busy,preview,visible])
+ if(!visible||!bridge)return null
+ async function run(fn){
+  wait(true);warn('')
+  try{await fn()}catch(e){warn(e.message||'Не удалось выполнить действие')}
+  finally{wait(false)}
+ }
+ const queue=db.getAllSync('SELECT * FROM bank_review WHERE src=?',src)
+ const recent=db.getAllSync('SELECT e.* FROM entries e JOIN bank_log l ON l.id=e.id WHERE e.src=? AND l.name IS NOT NULL ORDER BY e.id DESC LIMIT 10',src)
+ function commit(){
+  if(accounts[preview.src]!=='Kaspi Gold'||src!==preview.src)return warn('Проверьте выбранную карту')
+  const fresh=bankTools.reconcile(preview.list,read(),src)
+  if(fresh.some((r,i)=>r.match?.id!==preview.list[i].match?.id)){
+   show({...preview,list:fresh});warn('История изменилась. Проверьте совпадения ещё раз.');return
+  }
+  const chosen=preview.list.filter(r=>r.selected)
+  run(()=>{
+   db.withTransactionSync(()=>{
+    save(chosen)
+    for(const r of chosen)if(r.learn)learn(r)
+    if(preview.key)db.runSync('DELETE FROM bank_review WHERE key=?',preview.key)
+   })
+   setRows(read());show(null);change(null);Alert.alert('Добавлено операций: '+chosen.length)
+  })
+ }
+ function learn(r){db.runSync('INSERT OR REPLACE INTO bank_rules VALUES(?,?)',bankTools.merchant(r),r.category)}
+ function row(r,i){
+  const patch=data=>show({...preview,list:preview.list.map((x,j)=>i===j?{...x,...data}:x)})
+  const select=category=>{
+   if(!category)return
+   if(preview)patch({category,learn:true})
+   else run(()=>{db.withTransactionSync(()=>{db.runSync('UPDATE entries SET category=? WHERE id=?',category,r.id);learn({...r,category})});setRows(read())})
+   change(null)
+  }
+  return <View key={i} style={{gap:6,paddingVertical:8}}>
+   <View style={line}><View style={{flex:1}}><T b>{r.note}</T><T size={12} c={muted}>{r.day} · {kinds[r.kind]}</T></View>
+   <T b c={r.kind==='income'?green:red}>{money(r.amount)}</T>
+   {!!preview&&<Switch value={r.selected} onValueChange={selected=>patch({selected})}/>}</View>
+   {!!r.match&&<T c={red}>Возможно, уже есть · {r.match.note||r.match.category}</T>}
+   <Button label={r.category+' · изменить'} onPress={()=>change(edit===i?null:i)}/>
+   {edit===i&&<><T c={muted}>Запомним выбор для этого описания.</T>
+    {r.kind==='expense'?<ExpensePicker previous={[]} value={r.category} select={select}/>:<Choices items={categories.income.map(k=>[k,k])} value={r.category} onChange={select}/>}</>}
+  </View>
+ }
+ return <Panel>
+ <T b size={21}>Kaspi Gold</T>
+ <T c={muted}>Android даёт доступ ко всем уведомлениям. SALDORA обрабатывает только Kaspi.kz на устройстве. Покупки и поступления с пометкой Gold и известной категорией добавляются автоматически при открытом приложении. Остальные распознанные операции ждут проверки.</T>
+ {!!error&&<T c={red}>{error}</T>}
+ {src<0&&<T b>Сначала выберите Kaspi Gold в разделе «Счета».</T>}
+ <View style={line}><View style={{flex:1}}><T b>Автоучёт</T><T c={muted}>{status&2?'Доступ Android разрешён':'Нет доступа Android'}</T></View>
+ <Switch disabled={busy||(!(status&1)&&src<0)} value={!!(status&1)} onValueChange={v=>run(async()=>{await bridge.toggle(v);state(await bridge.status());if(v&&!(status&2))await bridge.settings()})}/></View>
+ <Button label="Доступ к уведомлениям Android" onPress={()=>run(()=>bridge.settings())}/>
+ {src>=0&&!preview&&<>
+ <Button active disabled={busy} label={busy?'Подождите…':'Сверить выписку PDF'} onPress={()=>run(async()=>{
+  const text=await bridge.pick();if(text==null)return
+  const {rows,skipped}=bankTools.pdf(text,rules())
+  if(!rows.length)return warn('Не нашли операций. Выберите текстовую выписку Kaspi Gold на русском языке.')
+  change(null);show({src,list:bankTools.reconcile(rows,read(),src),skipped})
+ })}/>
+ <T size={13} c={muted}>Только выписка своей карты Gold. Переводы и возвраты внесите вручную. Сверьте суммы перед добавлением.</T>
+ {!!queue.length&&<><T b>На проверке · {queue.length}</T>
+ <Button label="Проверить следующую" onPress={()=>{change(null);show({src,key:queue[0].key,list:bankTools.reconcile([JSON.parse(queue[0].value)],read(),src)})}}/>
+</>}
+ {!!recent.length&&<T b>Последние из Kaspi</T>}{recent.map(row)}
+ </>}
+ {preview&&<>
+ <T b>{preview.key?'Уведомление':'Выписка'} · выбрано {preview.list.filter(r=>r.selected).length} из {preview.list.length}</T>
+ {!!preview.skipped&&<T c={muted}>Пропущено строк с датой: {preview.skipped}</T>}
+ {preview.list.map(row)}
+ <Button active disabled={busy||!preview.list.some(r=>r.selected)} label="Добавить выбранные" onPress={commit}/>
+ <Button label={preview.key?'Пропустить':'Отмена'} onPress={()=>{if(preview.key)db.runSync('DELETE FROM bank_review WHERE key=?',preview.key);show(null);change(null)}}/>
+ </>}
+ </Panel>
+}
 function WalletScreen(){
   const [db]=useState(()=>{
     const conn=openDatabaseSync('wallet.db')
     conn.execSync('CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,day TEXT,kind TEXT,src INTEGER,dst INTEGER,amount INTEGER,category TEXT,note TEXT)')
     conn.execSync('CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY,value TEXT)')
+    conn.execSync('CREATE TABLE IF NOT EXISTS bank_rules(name TEXT PRIMARY KEY,category TEXT); CREATE TABLE IF NOT EXISTS bank_log(id INTEGER PRIMARY KEY,name TEXT); CREATE TRIGGER IF NOT EXISTS clear_bank AFTER DELETE ON entries BEGIN DELETE FROM bank_log WHERE id=OLD.id; END; CREATE TABLE IF NOT EXISTS bank_seen(key TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS bank_review(key TEXT PRIMARY KEY,src INTEGER,value TEXT)')
     return conn
   })
   const [prefs,setPrefs]=useState(()=>JSON.parse(db.getFirstSync('SELECT value FROM preferences WHERE id=1')?.value||'{}'))
@@ -487,6 +610,7 @@ function WalletScreen(){
   <TextInput style={{...field,backgroundColor:paper}} placeholderTextColor={muted} placeholder="Лимит в ₸" keyboardType="decimal-pad" value={limit} onChangeText={L}/>
   <Button active label="Сохранить лимит" onPress={()=>{try{if(update({[month]:parseAmount(limit)}))L('')}catch(e){Alert.alert(e.message)}}}/></Panel>}
   {[9,10,11,12,13].includes(tab)&&<Tracker key={tab+'-'+month} id={tab} {...{prefs,update,month,motion}}/>}
+  <Bank visible={tab===14} {...{db,read,setRows,accounts,ids}}/>
   {tab===14&&<>
    <Studio prefs={prefs} update={update}/>
    <Panel><View style={line}><T b>Анимация</T><Switch disabled={reduced} value={motion} onValueChange={v=>update({motion:v})}/></View>

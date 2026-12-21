@@ -16,6 +16,9 @@
     },
     "ios": {
       "bundleIdentifier": "app.saldora.mobile"
-    }
+    },
+    "plugins": [
+      "./withBank.js"
+    ]
   }
 }
