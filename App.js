@@ -1,5 +1,5 @@
 import React,{useState,useRef,useEffect} from 'react'
-import {NativeModules,View,Text,ScrollView,Pressable,TextInput,Alert,Modal,KeyboardAvoidingView,Platform,StatusBar,AppState,Animated,AccessibilityInfo,Switch,BackHandler,useColorScheme} from 'react-native'
+import {NativeModules,View,Text,ScrollView,Pressable,TextInput,Alert,Modal,KeyboardAvoidingView,Platform,StatusBar,AppState,Animated,Easing,AccessibilityInfo,Switch,BackHandler,useColorScheme} from 'react-native'
 import {SafeAreaProvider,SafeAreaView} from 'react-native-safe-area-context'
 import {openDatabaseSync} from 'expo-sqlite'
 import {LinearGradient} from 'expo-linear-gradient'
@@ -65,14 +65,14 @@ function ExpensePicker({value,select,previous}){ const {ink,muted,blue,green,red
 
  const [expanded,X]=useState(false),[q,Q]=useState(''),[group,H]=useState('Быстрый выбор')
  const all=[...new Set([...previous,...categories.expense])]
- const matches=q.trim()?all.filter(s=>s.toLowerCase().includes(q.trim().toLowerCase())):group==='Быстрый выбор'?[...new Set([...previous,'Продукты','Кафе','Транспорт','Жильё','Здоровье','Кредиты','Покупки','Развлечения'])].slice(0,8):groups[group].split('|')
+ const matches=q.trim()?all.filter(s=>tr(s).toLowerCase().includes(q.trim().toLowerCase())):group==='Быстрый выбор'?[...new Set(['Сигареты',...previous,'Продукты','Кафе','Транспорт','Жильё','Здоровье','Кредиты','Покупки','Развлечения'])].slice(0,8):groups[group].split('|')
  function pick(v){select(v);X(false);Q('')}
  return <>
  <Button active label={value?value+'  ·  Изменить':'Выбрать категорию'} onPress={()=>X(!expanded)}/>
  {(expanded||!value)&&<>
- <TextInput style={field} value={q} onChangeText={Q} placeholder="Поиск или своя категория" maxLength={45} placeholderTextColor={muted}/>
+ <TextInput style={field} value={q} onChangeText={Q} placeholder={tr("Поиск или своя категория")} maxLength={45} placeholderTextColor={muted}/>
  {!q.trim()&&<ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:6}}>{['Быстрый выбор',...Object.keys(groups)].map(k=><Button key={k} active={group===k} label={k} onPress={()=>H(k)}/>)}</ScrollView>}
- {!!q.trim()&&!all.some(s=>s.toLowerCase()===q.trim().toLowerCase())&&<Button label={'Использовать «'+q.trim()+'»'} onPress={()=>pick(q.trim())}/>}
+ {!!q.trim()&&!all.some(s=>tr(s).toLowerCase()===q.trim().toLowerCase())&&<Button label={'Использовать «'+q.trim()+'»'} onPress={()=>pick(q.trim())}/>}
  <Choices items={matches.map(s=>[s,s])} value={value} onChange={pick}/>
  </>}</>
 }
@@ -84,9 +84,9 @@ const money=n=>(n<0?'−':'')+Math.floor(Math.abs(n)/100).toLocaleString('ru-RU'
 const line={flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}
 
 
-function T({children,c,size=15,b=false,style}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
+function T({children,raw,c,size=15,b=false,style}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
 
-  return <Text style={[{color:c??ink,fontSize:size,fontWeight:b?'700':'400',fontVariant:['tabular-nums']},style]}>{children}</Text>
+  return <Text style={[{color:c??ink,fontSize:size,fontWeight:b?'700':'400',fontVariant:['tabular-nums']},style]}>{raw?children:Array.isArray(children)?children.map(tr):tr(children)}</Text>
 }
 function Button({label,onPress,active=false,wide=false,disabled=false}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
 
@@ -103,17 +103,30 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
 
   const [kind,setKind]=useState(initial.kind)
   const [src,setSrc]=useState(initial.src),[dst,setDst]=useState(initial.dst)
-  const [value,setValue]=useState(''),[note,setNote]=useState('')
-  const [day,setDay]=useState(today),[category,setCategory]=useState(initial.deposit&&initial.kind==='income'?'Проценты':'')
+  const [parts,setParts]=useState(initial.items||[]),[product,setProduct]=useState('')
+  const [value,setValue]=useState(initial.existing&&!initial.items?.length?(initial.amount/100).toFixed(2):''),[note,setNote]=useState(initial.note||'')
+  const subtotal=parts.reduce((n,p)=>n+p.amount,0)
+  function item(){
+    const amount=parseAmount(value)
+    if(!category)throw Error('Выберите категорию расхода')
+    return {amount,category,product:product.trim()}
+  }
+  function stage(){
+    try{setParts([...parts,item()]);setProduct('');setValue('');setCategory('');setError('')}
+    catch(e){setError(e.message)}
+  }
+  const [day,setDay]=useState(initial.day||today),[category,setCategory]=useState(initial.existing?(initial.items?.length?'':initial.category):initial.deposit&&initial.kind==='income'?'Проценты':'')
   const [error,setError]=useState('')
   const options=accounts.map((a,i)=>[i,a])
   function submit(){
     try {
-      const amount=parseAmount(value)
+      const items=kind==='expense'?(parts.length&&!value.trim()&&!product.trim()&&!category?parts:[...parts,item()]):null
+      const amount=items?items.reduce((n,p)=>n+p.amount,0):parseAmount(value)
+      if(initial.existing&&initial.amount!==amount)throw Error('Сумма товаров должна совпадать с оплатой')
       const date=new Date(day+'T12:00:00Z')
       if(!Number.isFinite(+date)||date.toISOString().slice(0,10)!==day||day>today()) throw Error('Укажите существующую дату не позднее сегодняшней')
-      if(kind==='expense'&&!category)throw Error('Выберите категорию расхода')
-      save({kind,src,dst:kind==='transfer'?dst:null,amount,day,category:category||categories[kind]?.[0]||kinds[kind],note:note.trim()})
+
+      save({existing:initial.existing,id:initial.id,items,kind,src,dst:kind==='transfer'?dst:null,amount,day,category:items?(items.length===1?items[0].category:"Разные покупки"):category||categories[kind]?.[0]||kinds[kind],note:note.trim()})
     } catch(e){setError(e.message)}
   }
   return <Modal visible animationType={motion?"slide":"none"} onRequestClose={close}>
@@ -121,15 +134,23 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
       <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:14}}>
 <Rise motion={motion} key={kind}>          <View style={line}><T size={22} b>{kinds[kind]}</T><Button label="Закрыть" onPress={close}/></View>
-          <Choices items={Object.entries(kinds)} value={kind} onChange={k=>{setKind(k);setCategory('');setError('')}}/>
+          {!initial.existing&&!parts.length&&<Choices items={Object.entries(kinds)} value={kind} onChange={k=>{setKind(k);setCategory('');setError('')}}/>}
+          {kind==='expense'&&<>
+           {initial.existing&&<T b>Оплата: {money(initial.amount)}</T>}
+           {parts.map((p,i)=><View key={i} style={line}><View style={{flex:1}}>{!!p.product&&<T raw b>{p.product}</T>}<T>{p.category}</T></View><T b>{money(p.amount)}</T><Button label="Убрать" onPress={()=>setParts(parts.filter((_,j)=>j!==i))}/></View>)}
+           {!!parts.length&&<T b>В чеке: {money(subtotal)}</T>}
+           <T b>Цена товара или сумма покупки</T>
+          </>}
           {kind==='opening'&&<T c={muted}>Добавит начальную сумму к балансу счёта один раз. В доходы она не входит.</T>}
-<LinearGradient colors={kind==='expense'?['#B51654','#DC4331']:kind==='income'?['#006255','#008867']:gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:20,padding:16,gap:6}}><T b c="white">{accounts[src]}{kind==='transfer'?' → '+accounts[dst]:''}</T>          <TextInput accessibilityLabel="Сумма в тенге" style={[{color:'white',paddingVertical:8,fontSize:32,fontWeight:'700'}]} placeholder="0,00 ₸" placeholderTextColor="#FFFFFFCA" keyboardType="decimal-pad" value={value} onChangeText={setValue}/></LinearGradient></Rise>
-          <T b>{kind==='transfer'?'Откуда':'Счёт'}</T>
-          <Choices items={options} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/>
+<LinearGradient colors={kind==='expense'?['#B51654','#DC4331']:kind==='income'?['#006255','#008867']:gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:20,padding:16,gap:6}}><T b c="white">{accounts[src]}{kind==='transfer'?' → '+accounts[dst]:''}</T>          <TextInput accessibilityLabel={tr("Сумма в тенге")} style={[{color:'white',paddingVertical:8,fontSize:32,fontWeight:'700'}]} placeholder={tr("0,00 ₸")} placeholderTextColor="#FFFFFFCA" keyboardType="decimal-pad" value={value} onChangeText={setValue}/></LinearGradient></Rise>
+{!initial.existing&&<>          <T b>{kind==='transfer'?'Откуда':'Счёт'}</T>
+          <Choices items={options} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/></>}
           {kind==='transfer'&&<><T b>Куда</T><Choices items={options.filter(([i])=>i!==src)} value={dst} onChange={setDst}/></>}
+          {kind==='expense'&&<TextInput style={field} value={product} onChangeText={setProduct} maxLength={90} placeholder={tr("Что купили? Например, сигареты")} placeholderTextColor={muted}/>} 
           {kind==='expense'?<ExpensePicker value={category} select={setCategory} previous={previous}/>:categories[kind]&&<><T b>Категория</T><Choices items={categories[kind].map(a=>[a,a])} value={category||categories[kind][0]} onChange={setCategory}/></>}
-          <T b>Дата · ГГГГ-ММ-ДД</T><TextInput style={field} value={day} onChangeText={setDay} maxLength={10}/>
-          <TextInput style={field} placeholder="Комментарий" placeholderTextColor={muted} value={note} onChangeText={setNote} maxLength={100}/>
+          {kind==='expense'&&<><Button label="+ Ещё товар" onPress={stage}/><T size={13} c={muted}>Укажите сумму каждой позиции. Последний товар добавится при сохранении.</T></>}
+          {!initial.existing&&<>          <T b>Дата · ГГГГ-ММ-ДД</T><TextInput style={field} value={day} onChangeText={setDay} maxLength={10}/></>}
+          <TextInput style={field} placeholder={tr("Комментарий")} placeholderTextColor={muted} value={note} onChangeText={setNote} maxLength={100}/>
           {!!error&&<T c={red}>{error}</T>}
           <Button label="Сохранить" active onPress={submit}/>
         </ScrollView>
@@ -208,7 +229,7 @@ function Deck({cardIds,activeCard,accounts,balance,width,update,motion,scroll}){
  useEffect(()=>{
   const toValue=expanded?1:0
   if(!motion){v.setValue(toValue);return}
-  const a=Animated.spring(v,{toValue,overshootClamping:true,tension:110,friction:11,useNativeDriver:false})
+  const a=Animated.timing(v,{toValue,duration:expanded?980:720,easing:Easing.inOut(Easing.cubic),useNativeDriver:false})
   a.start();return ()=>a.stop()
  },[motion,expanded])
  function choose(i){
@@ -221,10 +242,16 @@ function Deck({cardIds,activeCard,accounts,balance,width,update,motion,scroll}){
   <Tap style={{...line,paddingBottom:10}} onPress={()=>choose(activeCard)}>
    <T b style={{flex:1}}>{accounts[activeCard]}</T><T b c={blue}>{expanded?'Свернуть ↑':'Все карты и наличные ↓'}</T>
   </Tap>
-  {card(activeCard)}
-  {!expanded&&rest.slice(0,2).map((i,j)=><View key={i} style={{height:7,marginHorizontal:12+j*12,borderBottomLeftRadius:14,borderBottomRightRadius:14,backgroundColor:i===1?'#0A9879':(banks[accounts[i]]||banks['Карта'])[0]}}/>)}
+  <Animated.View style={{transform:[{translateY:v.interpolate({inputRange:[0,.35,1],outputRange:[0,-6,0]})},{scale:v.interpolate({inputRange:[0,.38,1],outputRange:[1,.972,1]})}]}}>
+   {card(activeCard)}
+   {motion&&<View pointerEvents="none" style={{position:'absolute',inset:0,overflow:'hidden',borderRadius:24}}><Animated.View style={{width:width*.42,height:'100%',transform:[{translateX:v.interpolate({inputRange:[0,1],outputRange:[-width*.6,width*1.2]})},{skewX:'-18deg'}]}}><LinearGradient colors={['#ffffff00','#ffffff39','#ffffff00']} start={{x:0,y:0}} end={{x:1,y:0}} style={{flex:1}}/></Animated.View></View>}
+  </Animated.View>
+  {rest.slice(0,2).map((i,j)=><Animated.View key={i} style={{opacity:v.interpolate({inputRange:[0,.2,1],outputRange:[1,0,0]}),height:v.interpolate({inputRange:[0,1],outputRange:[7,0]}),marginHorizontal:12+j*12,borderBottomLeftRadius:14,borderBottomRightRadius:14,backgroundColor:i===1?'#0A9879':(banks[accounts[i]]||banks['Карта'])[0]}}/>)}
   <Animated.View pointerEvents={expanded?'auto':'none'} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded?'auto':'no-hide-descendants'} style={{overflow:'hidden',height:v.interpolate({inputRange:[0,1],outputRange:[0,rest.length*(Math.max(178,width/1.65)+12)]})}}>
-   {rest.map(i=><View key={i} style={{paddingTop:12}}>{card(i)}</View>)}
+   {rest.map((i,j)=>{
+    const tween=(start,end)=>v.interpolate({inputRange:[.54*j/rest.length,1],outputRange:[start,end],extrapolate:'clamp'})
+    return <Animated.View key={i} style={{paddingTop:12,opacity:tween(.1,1),transform:[{translateY:tween(-64,0)},{scale:tween(.9,1)},{rotate:tween(j%2?'2deg':'-2deg','0deg')}]}}>{card(i)}</Animated.View>
+   })}
   </Animated.View>
   {!expanded&&activeCard!==1&&<Tap style={{...line,marginTop:10,backgroundColor:soft,padding:12,borderRadius:16}} onPress={()=>choose(1)}><Coins color={blue} size={21}/><T b style={{flex:1}}>Наличные</T><T b>{money(balance(1))}</T><ChevronRight color={blue} size={16}/></Tap>}
   <T size={13} c={muted} style={{marginTop:10}}>{expanded?'Нажмите на нужный счёт':'Для новых операций выбран счёт «'+accounts[activeCard]+'»'}</T>
@@ -255,11 +282,11 @@ function Budget({prefs,update,data,month,motion,rows,scroll}){
  {cat!==''&&<ExpensePicker previous={[...new Set([...rows.filter(r=>r.kind==='expense').map(r=>r.category),...limits.map(l=>l.category).filter(Boolean)])]} value={cat} select={edit}/>}
  {cat!==null&&<Rise motion={motion} key={cat}>
  <T b>{cat||'Все расходы'} · {month}</T>
- <TextInput style={field} placeholderTextColor={muted} accessibilityLabel="Сумма лимита" placeholder="Лимит в ₸" keyboardType="decimal-pad" value={amount} onChangeText={setAmount}/>
- <TextInput style={field} placeholderTextColor={muted} placeholder="На что? Например, обеды на работе" maxLength={90} value={note} onChangeText={setNote}/>
+ <TextInput style={field} placeholderTextColor={muted} accessibilityLabel={tr("Сумма лимита")} placeholder={tr("Лимит в ₸")} keyboardType="decimal-pad" value={amount} onChangeText={setAmount}/>
+ <TextInput style={field} placeholderTextColor={muted} placeholder={tr("На что? Например, обеды на работе")} maxLength={90} value={note} onChangeText={setNote}/>
  <T c={muted} size={13}>Заметка поясняет цель. Считаются все траты {cat?'в категории «'+cat+'»':'за месяц'}.</T>
- <Button active label={items.some(l=>l.category===cat)?'Обновить лимит':'Сохранить лимит'} onPress={()=>{try{write(parseAmount(amount))}catch(e){Alert.alert(e.message)}}}/>
- {items.some(l=>l.category===cat)&&<Button label="Удалить лимит" onPress={()=>Alert.alert('Удалить лимит?',cat||'Все расходы',[{text:'Отмена'},{text:'Удалить',style:'destructive',onPress:()=>write(0)}])}/>}
+ <Button active label={items.some(l=>l.category===cat)?'Обновить лимит':'Сохранить лимит'} onPress={()=>{try{write(parseAmount(amount))}catch(e){notify(e.message)}}}/>
+ {items.some(l=>l.category===cat)&&<Button label="Удалить лимит" onPress={()=>notify('Удалить лимит?',cat||'Все расходы',[{text:'Отмена'},{text:'Удалить',style:'destructive',onPress:()=>write(0)}])}/>}
  </Rise>}</Panel>
  {items.map(l=>{
  const used=l.category?(data.groups.find(([k])=>k===l.category)?.[1]||0):data.expense
@@ -299,12 +326,12 @@ function Deposit({p,commit,balance,cancel,allowInitial,motion}){ const {ink,mute
  const end=plan[plan.length-1]
  return <Panel>
  <T b size={20}>{editing?'Условия депозита':name}</T>
- {editing?<>{[['Банк и название',name,N,'Kaspi Депозит'],['Номинальная ставка, % годовых',rate,R,'Например, 14,5'],['Срок прогноза, месяцев',months,M,'12'],['Пополнение в конце месяца, ₸',monthly,v=>A(depositInput(v)),'0']].map(([label,v,set,h],i)=><View key={label} style={{gap:5}}><T b size={14}>{label}</T><TextInput style={{...field,backgroundColor:paper}} placeholder={h} placeholderTextColor={muted} value={v} onChangeText={set} maxLength={i?15:40} keyboardType={i?'decimal-pad':'default'}/></View>)}
+ {editing?<>{[['Банк и название',name,N,'Kaspi Депозит'],['Номинальная ставка, % годовых',rate,R,'Например, 14,5'],['Срок прогноза, месяцев',months,M,'12'],['Пополнение в конце месяца, ₸',monthly,v=>A(depositInput(v)),'0']].map(([label,v,set,h],i)=><View key={label} style={{gap:5}}><T b size={14}>{label}</T><TextInput style={{...field,backgroundColor:paper}} placeholder={tr(h)} placeholderTextColor={muted} value={v} onChangeText={set} maxLength={i?15:40} keyboardType={i?'decimal-pad':'default'}/></View>)}
  {allowInitial&&<><T b>Уже на депозите, ₸</T><TextInput style={field} value={initial} onChangeText={v=>I(depositInput(v))} keyboardType="decimal-pad"/><T c={muted} size={13}>Укажите остаток до начала учёта. Для перевода с карты оставьте 0 и нажмите «Пополнить» после сохранения.</T></>}
  <T b>Дата открытия · ГГГГ-ММ-ДД</T><TextInput style={field} value={date} onChangeText={F}/>
  <T b>Цель, ₸ · 0 без цели</T><TextInput style={field} value={goal} onChangeText={v=>G(depositInput(v))} keyboardType="decimal-pad"/>
  <View style={line}><T style={{flex:1}}>Добавлять проценты к вкладу каждый месяц</T><Switch value={compound} onValueChange={C}/></View>
- <Button active label="Сохранить условия" onPress={()=>{if(!name.trim()||error)return Alert.alert(!name.trim()?'Укажите название':error);if(commit({name:name.trim(),rate,months,monthly,compound,date,goal},seed)){I("0");N(name.trim());E(false)}}}/>
+ <Button active label="Сохранить условия" onPress={()=>{if(!name.trim()||error)return notify(!name.trim()?'Укажите название':error);if(commit({name:name.trim(),rate,months,monthly,compound,date,goal},seed)){I("0");N(name.trim());E(false)}}}/>
  {p&&<Button label="Отменить" onPress={()=>{N(p.name);R(p.rate);M(p.months);A(depositInput(p.monthly));C(p.compound);F(p.date||today());G(depositInput(p.goal));I("0");E(false)}}/>}
  {cancel&&<Button label="Отмена" onPress={cancel}/>}
  </>:<>
@@ -371,7 +398,7 @@ function Tracker({id,prefs,update,month,motion}){ const {ink,muted,blue,green,re
  const n=id===9?Number(amount)*parseAmount(extra):parseAmount(amount)
  if(!Number.isSafeInteger(n))throw Error('Слишком большая сумма')
  const next=items.slice();next[index<0?items.length:index]={name:name.trim(),n,extra:id===10?(extra.trim()?parseAmount(extra):0):extra,direction,count:amount};if(update({[key]:next})){setIndex(-1);N('');A('');E('')}
- }catch(e){Alert.alert(e.message)}
+ }catch(e){notify(e.message)}
  }
  return <Panel><T size={19} b>{id===9?'Акции по вашей оценке':pages[id][0]}</T>
  <T c={muted} size={13}>Записи для учёта. Баланс счетов меняют только операции.</T>
@@ -384,10 +411,10 @@ function Tracker({id,prefs,update,month,motion}){ const {ink,muted,blue,green,re
  {id===9&&<T>{r.count} шт. × {r.extra} ₸</T>}
  <View style={line}>
  {(id===10||id===9)&&<Button label={id===10?'Обновить сумму':'Обновить цену'} onPress={()=>{N(r.name);A(r.count);E('');setIndex(i)}}/>}
- <Button label="Удалить" onPress={()=>Alert.alert('Удалить запись?',r.name,[{text:'Отмена'},{text:'Удалить',onPress:()=>{update({[key]:items.filter((_,j)=>j!==i)});setIndex(-1);N('');A('');E('')}}])}/>
+ <Button label="Удалить" onPress={()=>notify('Удалить запись?',r.name,[{text:'Отмена'},{text:'Удалить',onPress:()=>{update({[key]:items.filter((_,j)=>j!==i)});setIndex(-1);N('');A('');E('')}}])}/>
  </View></View>)}
  {id===11&&<Choices items={[[0,'Я должен'],[1,'Мне должны']]} value={direction} onChange={D}/>}
- {labels.map((l,i)=><TextInput key={l} style={{...field,backgroundColor:paper}} placeholder={l} accessibilityLabel={l} placeholderTextColor={muted} value={[name,amount,extra][i]} keyboardType={i?'decimal-pad':'default'} onChangeText={[N,A,E][i]}/>)}
+ {labels.map((l,i)=><TextInput key={l} style={{...field,backgroundColor:paper}} placeholder={tr(l)} accessibilityLabel={tr(l)} placeholderTextColor={muted} value={[name,amount,extra][i]} keyboardType={i?'decimal-pad':'default'} onChangeText={[N,A,E][i]}/>)}
  <Button active label={index<0?'Добавить':'Сохранить изменения'} onPress={add}/>
  </Panel>
 }
@@ -462,7 +489,7 @@ function Bank({visible,db,read,setRows,accounts,ids}){
     for(const r of chosen)if(r.learn)learn(r)
     if(preview.key)db.runSync('DELETE FROM bank_review WHERE key=?',preview.key)
    })
-   setRows(read());show(null);change(null);Alert.alert('Добавлено операций: '+chosen.length)
+   setRows(read());show(null);change(null);notify('Добавлено операций: '+chosen.length)
   })
  }
  function learn(r){db.runSync('INSERT OR REPLACE INTO bank_rules VALUES(?,?)',bankTools.merchant(r),r.category)}
@@ -520,9 +547,11 @@ function WalletScreen(){
     conn.execSync('CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,day TEXT,kind TEXT,src INTEGER,dst INTEGER,amount INTEGER,category TEXT,note TEXT)')
     conn.execSync('CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY,value TEXT)')
     conn.execSync('CREATE TABLE IF NOT EXISTS bank_rules(name TEXT PRIMARY KEY,category TEXT); CREATE TABLE IF NOT EXISTS bank_log(id INTEGER PRIMARY KEY,name TEXT); CREATE TRIGGER IF NOT EXISTS clear_bank AFTER DELETE ON entries BEGIN DELETE FROM bank_log WHERE id=OLD.id; END; CREATE TABLE IF NOT EXISTS bank_seen(key TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS bank_review(key TEXT PRIMARY KEY,src INTEGER,value TEXT)')
+    conn.execSync('CREATE TABLE IF NOT EXISTS receipts(entry INTEGER PRIMARY KEY,items TEXT); CREATE TRIGGER IF NOT EXISTS clear_receipt AFTER DELETE ON entries BEGIN DELETE FROM receipts WHERE entry=OLD.id; END;')
     return conn
   })
   const [prefs,setPrefs]=useState(()=>JSON.parse(db.getFirstSync('SELECT value FROM preferences WHERE id=1')?.value||'{}'))
+  kazakh=prefs.lang==='kk'
   const theme=palette(prefs,useColorScheme()), {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=theme
   const slots=prefs.slots||prefs.cards||[]
   const accounts=[...original,...slots]
@@ -533,7 +562,7 @@ function WalletScreen(){
   function commitDeposit(item,seed){
     const id=adding?accounts.length:dep
     if(ids.some(i=>i!==id&&deposits[i]?.name.toLowerCase()===item.name.toLowerCase())){
-      Alert.alert('Такой вклад уже есть. Допишите название цели к банку.');return false
+      notify('Такой вклад уже есть. Допишите название цели к банку.');return false
     }
     const next={...prefs,slots:adding?[...slots,'Вклад · '+item.name]:slots,deposits:{...prefs.deposits,[id]:item}}
     try{
@@ -542,15 +571,15 @@ function WalletScreen(){
         if(seed)db.runSync('INSERT INTO entries(day,kind,src,amount,category,note) VALUES(?,?,?,?,?,?)',item.date,'opening',id,seed,'Начальный остаток','')
       })
       setPrefs(next);if(seed)setRows(read());selectDep(id);addDep(false);return true
-    }catch{Alert.alert('Не удалось сохранить вклад');return false}
+    }catch{notify('Не удалось сохранить вклад');return false}
   }
   accounts[0]=prefs.bank||original[0]
   function update(patch){
     const next={...prefs,...patch}
     try{db.runSync('INSERT OR REPLACE INTO preferences VALUES(1,?)',JSON.stringify(next));setPrefs(next);return true}
-    catch{Alert.alert('Не удалось сохранить изменения');return false}
+    catch{notify('Не удалось сохранить изменения');return false}
   }
-  const read=()=>db.getAllSync('SELECT * FROM entries ORDER BY day DESC,id DESC')
+  const read=()=>db.getAllSync('SELECT e.*,r.items FROM entries e LEFT JOIN receipts r ON e.id=r.entry ORDER BY e.day DESC,e.id DESC').map(r=>({...r,items:r.items?JSON.parse(r.items):null}))
   const [rows,setRows]=useState(read),[tab,setTab]=useState(0),[edit,setEdit]=useState(null)
   const [current,setCurrent]=useState(()=>today().slice(0,7))
   const [selected,setSelected]=useState(null)
@@ -562,8 +591,9 @@ function WalletScreen(){
     return ()=>sub.remove()
   },[])
   const [weekly,setWeekly]=useState(true),[offset,setOffset]=useState(0)
-  const stats=tab===3?insight(rows,accounts,ids,today(),month,weekly,offset):null
-  const data=stats?.now||report(rows,month,accounts,ids)
+  const detailed=rows.flatMap(r=>r.items?.length?r.items.map(item=>({...r,...item})): [r])
+  const stats=tab===3?insight(detailed,accounts,ids,today(),month,weekly,offset):null
+  const data=stats?.now||report(detailed,month,accounts,ids)
  const fix=prefs.slots?null:relabel(prefs,rows)
   const entries=rows.filter(r=>r.day.startsWith(month))
   function shift(n){
@@ -574,21 +604,25 @@ function WalletScreen(){
   function save(r){
     if(lock.current)return
     if(r.kind==='opening'&&rows.some(x=>x.kind==='opening'&&x.src===r.src))throw Error('На этом счёте уже есть начальный остаток')
-    report([...rows,r],r.day.slice(0,7),accounts,ids)
+    if(!r.existing)report([...rows,r],r.day.slice(0,7),accounts,ids)
     lock.current=true
     try{
-      const result=db.runSync('INSERT INTO entries(day,kind,src,dst,amount,category,note) VALUES (?,?,?,?,?,?,?)',r.day,r.kind,r.src,r.dst,r.amount,r.category,r.note)
-      setRows([{...r,id:result.lastInsertRowId},...rows].sort((a,b)=>b.day.localeCompare(a.day)))
+      db.withTransactionSync(()=>{
+        const id=r.existing?r.id:db.runSync('INSERT INTO entries(day,kind,src,dst,amount,category,note) VALUES (?,?,?,?,?,?,?)',r.day,r.kind,r.src,r.dst,r.amount,r.category,r.note).lastInsertRowId
+        if(r.existing&&db.runSync('UPDATE entries SET category=?,note=? WHERE id=? AND amount=? AND kind=?',r.category,r.note,id,r.amount,'expense').changes!==1)throw Error()
+        if(r.items)db.runSync('INSERT OR REPLACE INTO receipts VALUES (?,?)',id,JSON.stringify(r.items))
+      })
+      setRows(read())
       setSelected(r.day.startsWith(current)?null:r.day.slice(0,7))
       setEdit(null)
     } catch {lock.current=false;throw Error('Не удалось записать операцию на телефон')}
   }
   function open(kind,src=activeCard,dst=src===1?0:1){lock.current=false;setEdit({kind,src,dst,deposit:ids.includes(src)})}
   function remove(r){
-    Alert.alert('Удалить запись?',r.category+' · '+money(r.amount),[
+    notify('Удалить запись?',r.category+' · '+money(r.amount),[
       {text:'Отмена',style:'cancel'},{text:'Удалить',style:'destructive',onPress:()=>{
         try{db.runSync('DELETE FROM entries WHERE id=?',r.id);setRows(list=>list.filter(x=>x.id!==r.id))}
-        catch{Alert.alert('Не удалось удалить запись')}
+        catch{notify('Не удалось удалить запись')}
       }}])
   }
 
@@ -616,9 +650,13 @@ function WalletScreen(){
   const balance=i=>data.balances[i]
   const acct=tab===2?dep:tab===9?3:null
   const kind=tab===5?'income':tab===6?'expense':null
-  const list=entries.filter(r=>tab===1?r.src===activeCard||r.dst===activeCard:acct!==null?r.src===acct||r.dst===acct:!kind||r.kind===kind)
+  const [query,setQuery]=useState('')
+  const term=tab===6?query.trim().toLowerCase():''
+  const hits=term?detailed.filter(r=>r.day.startsWith(month)&&r.kind==='expense'&&[r.product,r.category,tr(r.category),r.note].some(s=>s?.toLowerCase().includes(term))):[]
+  const hitIds=new Set(hits.map(r=>r.id))
+  const list=entries.filter(r=>tab===1?r.src===activeCard||r.dst===activeCard:acct!==null?r.src===acct||r.dst===acct:!kind||r.kind===kind).filter(r=>!term||hitIds.has(r.id))
   const addCardPanel=<>   <Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
-   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>Alert.alert('Добавить отдельную карту?',b+' · Новый счёт с нулевым остатком. Для смены банка текущей карты откройте настройки.',[{text:'Отмена'},{text:'Добавить',onPress:()=>{if(update({activeCard:accounts.length,[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel></>
+   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>notify('Добавить отдельную карту?',b+' · Новый счёт с нулевым остатком. Для смены банка текущей карты откройте настройки.',[{text:'Отмена'},{text:'Добавить',onPress:()=>{if(update({activeCard:accounts.length,[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel></>
   const hero=<LinearGradient colors={gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{padding:20,borderRadius:radius,overflow:'hidden',gap:7}}>
     {Array.from({length:10},(_,i)=><View key={i} pointerEvents="none" style={{position:'absolute',right:-145+i*10,top:-128+i*5,width:226,height:226,borderRadius:113,borderWidth:1.3,borderColor:'#D7C5FF58'}}/>)}
     <T c="#EFEAFF">{acct!==null?tab===2?'На депозите сейчас':'Свободно у брокера':'Доступно сейчас'}</T>
@@ -643,7 +681,7 @@ function WalletScreen(){
   {tab===3&&weekly&&<View style={line}><Button label="‹" onPress={()=>setOffset(offset-1)}/><T b>{offset===0?'Эта неделя':offset===-1?'Прошлая неделя':'Неделя'}</T><Button label="›" disabled={!offset} onPress={()=>setOffset(offset+1)}/></View>}
   {!(tab===3&&weekly)&&[0,1,2,3,5,6,7,8,9,12].includes(tab)&&<View style={line}>
   <Tap label="Предыдущий месяц" onPress={()=>shift(-1)}><Icon icon={ChevronLeft}/></Tap><T b size={17}>{months[m-1]} {year}</T>
-  <Pressable disabled={month>=current} accessibilityLabel="Следующий месяц" onPress={()=>shift(1)}><Icon icon={ChevronRight} color={month>=current?'#B6AFCE':blue}/></Pressable></View>}
+  <Pressable disabled={month>=current} accessibilityLabel={tr("Следующий месяц")} onPress={()=>shift(1)}><Icon icon={ChevronRight} color={month>=current?'#B6AFCE':blue}/></Pressable></View>}
   {tab===2&&<Panel><View style={line}><T b size={18}>Все вклады</T><Button label="+ Вклад" active onPress={()=>addDep(true)}/></View>
   <Amount n={ids.reduce((s,i)=>s+balance(i),0)} color={ink}/>
   {ids.map(i=><Tap key={i} onPress={()=>{selectDep(i);addDep(false)}} style={{...line,padding:12,borderRadius:14,backgroundColor:i===dep&&!adding?soft:'transparent'}}>
@@ -694,13 +732,14 @@ function WalletScreen(){
   }):<T>Пока нет трат на кафе, такси или досуг. Проверьте разбивку ниже и выберите необязательные покупки.</T>}
   {data.expense>data.income&&<T c={red}>Записанные расходы выше поступлений на {money(data.expense-data.income)}. Проверьте, все ли доходы внесены.</T>}
   </>}</Panel>}
-  {tab===8&&<Budget key={month} {...{prefs,update,data,month,motion,rows,scroll}}/>}
+  {tab===8&&<Budget key={month} {...{prefs,update,data,month,motion,rows:detailed,scroll}}/>}
 
 
 
   {[9,10,11,12,13].includes(tab)&&<Tracker key={tab+'-'+month} id={tab} {...{prefs,update,month,motion}}/>}
   <Bank visible={tab===14} {...{db,read,setRows,accounts,ids}}/>
   {tab===14&&<>
+  <Panel><T b>Язык / Тіл</T><Choices items={[['ru','Русский'],['kk','Қазақша']]} value={prefs.lang||'ru'} onChange={lang=>update({lang})}/></Panel>
    <Studio prefs={prefs} update={update}/>
    <Panel><View style={line}><T b>Анимация</T><Switch disabled={reduced} value={motion} onValueChange={v=>update({motion:v})}/></View>
    {reduced&&<T>Движение отключено в системе.</T>}</Panel>
@@ -715,11 +754,14 @@ function WalletScreen(){
   {[0,3,6,8].includes(tab)&&<Breakdown data={data}/>}
   {!adding&&[0,1,2,5,6,7,9].includes(tab)&&<Panel>
   <View style={line}><T size={18} b style={{flex:1}}>{tab===1?accounts[activeCard]+' · за месяц':tab?'Операции за месяц':'Последние операции'}</T>{!tab&&<Button label="Все ›" onPress={()=>go(7)}/>}</View>
-  {!list.length&&<T c={muted}>За месяц записей пока нет.</T>}
+  {tab===6&&<><TextInput style={field} placeholder={tr("Найти товар или категорию")} placeholderTextColor={muted} value={query} onChangeText={setQuery} clearButtonMode="while-editing"/>{!!term&&<T b>По поиску: {money(hits.reduce((s,r)=>s+r.amount,0))}</T>}</>}
+  {!list.length&&<T c={muted}>{term?'Ничего не найдено':'За месяц записей пока нет.'}</T>}
   {(tab?list:list.slice(0,5)).map(r=><View key={r.id} style={{...line,...divider,flexWrap:'wrap'}}>
     <View style={{flexGrow:1,flexBasis:120,gap:4}}><T b>{r.category}</T><T size={13} c={muted}>{r.day.slice(8)}.{pad(m)} · {accounts[r.src]}{r.kind==='transfer'?' → '+accounts[r.dst]:''}</T>
-    {!!r.note&&<T c={muted}>{r.note}</T>}</View>
+    {r.items?.map((p,i)=>(!!p.product||r.items.length>1)&&<View key={i}>{!!p.product&&<T raw b>{p.product}</T>}{r.items.length>1&&<T size={13}>{p.category} · {money(p.amount)}</T>}</View>)}
+    {!!r.note&&<T raw c={muted}>{r.note}</T>}</View>
     <View style={{alignItems:'flex-end'}}><T b c={r.kind==='income'?green:r.kind==='expense'?red:ink}>{tab===1&&r.kind==='transfer'?(r.src===activeCard?'−':'+'):r.kind==='income'?'+':r.kind==='expense'?'−':''}{money(r.amount)}</T>
+    {tab===6&&r.kind==='expense'&&<Button label="Состав чека" onPress={()=>{lock.current=false;setEdit({...r,existing:true})}}/>}
     {tab===7&&<Button label="Удалить" onPress={()=>remove(r)}/>}</View>
   </View>)}</Panel>}
   </Animated.View></ScrollView>
@@ -727,7 +769,407 @@ function WalletScreen(){
   <View style={{...line,gap:0,paddingVertical:8}}>
   {pages.slice(0,5).map(([s,G],i)=>{const active=i===Math.min(tab,4);return <Tap key={s} onPress={()=>go(i)} style={{flex:1,alignItems:'center',gap:4}}><Icon size={36} icon={G} bg={active?blue:'transparent'} color={active?(dark?'#101020':'white'):muted}/><T size={11} b c={active?blue:muted}>{s}</T></Tap>})}
   </View></SafeAreaView>
-  {edit&&<Editor previous={rows.filter(r=>r.kind==='expense').map(r=>r.category)} accounts={accounts} motion={motion} initial={edit} close={()=>setEdit(null)} save={save}/>}
+  {edit&&<Editor previous={detailed.filter(r=>r.kind==='expense').map(r=>r.category)} accounts={accounts} motion={motion} initial={edit} close={()=>setEdit(null)} save={save}/>}
   </SafeAreaView></Palette.Provider>
 }
 export default function App(){return <SafeAreaProvider><WalletScreen/></SafeAreaProvider>}
+
+let kazakh=false
+const kk={
+  "Оформление": "Безендіру",
+  "Светлый": "Жарық",
+  "Тёмный": "Қараңғы",
+  "Системный": "Жүйедегідей",
+  "Чистый белый или чёрный фон": "Таза ақ немесе қара фон",
+  "Акцент": "Негізгі түс",
+  "Углы блоков": "Блок бұрыштары",
+  "Строгие": "Тік",
+  "Мягкие": "Жұмсақ",
+  "Круглые": "Дөңгелек",
+  "Сбросить эту тему": "Тақырыпты қалпына келтіру",
+  "Расход": "Шығыс",
+  "Доход": "Кіріс",
+  "Перевод": "Аударым",
+  "Остаток": "Қалдық",
+  "Еда": "Тамақ",
+  "Продукты": "Азық-түлік",
+  "Кафе": "Кафе",
+  "Рестораны": "Мейрамханалар",
+  "Доставка еды": "Тамақ жеткізу",
+  "Кофе": "Кофе",
+  "Столовая": "Асхана",
+  "Фастфуд": "Фастфуд",
+  "Сладости": "Тәттілер",
+  "Дом": "Үй",
+  "Жильё": "Тұрғын үй",
+  "Аренда": "Жалдау ақысы",
+  "Коммунальные услуги": "Коммуналдық қызметтер",
+  "Электричество": "Электр қуаты",
+  "Вода": "Су",
+  "Отопление": "Жылу",
+  "Ремонт": "Жөндеу",
+  "Мебель": "Жиһаз",
+  "Бытовая химия": "Тұрмыстық химия",
+  "Бытовая техника": "Тұрмыстық техника",
+  "Домофон": "Домофон",
+  "Охрана": "Күзет",
+  "Транспорт": "Көлік",
+  "Такси": "Такси",
+  "Автобус и метро": "Автобус пен метро",
+  "Бензин": "Бензин",
+  "Газ": "Газ",
+  "Парковка": "Тұрақ",
+  "Автомойка": "Көлік жуу",
+  "Ремонт авто": "Көлік жөндеу",
+  "Запчасти": "Қосалқы бөлшектер",
+  "Автострахование": "Автосақтандыру",
+  "Аренда авто": "Көлік жалдау",
+  "Платные дороги": "Ақылы жолдар",
+  "Обязательства": "Міндеттемелер",
+  "Кредиты": "Несиелер",
+  "Ипотека": "Ипотека",
+  "Рассрочка": "Бөліп төлеу",
+  "Kaspi Red": "Kaspi Red",
+  "Kaspi Кредит": "Kaspi Несие",
+  "Комиссии": "Комиссиялар",
+  "Налоги": "Салықтар",
+  "Штрафы": "Айыппұлдар",
+  "Страхование": "Сақтандыру",
+  "Алименты": "Алимент",
+  "Здоровье": "Денсаулық",
+  "Аптека": "Дәріхана",
+  "Врачи": "Дәрігерлер",
+  "Анализы": "Талдаулар",
+  "Стоматология": "Стоматология",
+  "Оптика": "Оптика",
+  "Фитнес": "Фитнес",
+  "Бассейн": "Бассейн",
+  "Лечение": "Емделу",
+  "Личное": "Жеке",
+  "Покупки": "Сауда",
+  "Одежда": "Киім",
+  "Обувь": "Аяқ киім",
+  "Аксессуары": "Аксессуарлар",
+  "Косметика": "Косметика",
+  "Парикмахерская": "Шаштараз",
+  "Уход за собой": "Жеке күтім",
+  "Электроника": "Электроника",
+  "Сигареты": "Темекі",
+  "Алкоголь": "Алкоголь",
+  "Семья": "Отбасы",
+  "Дети": "Балалар",
+  "Детский сад": "Балабақша",
+  "Школа": "Мектеп",
+  "Игрушки": "Ойыншықтар",
+  "Кружки": "Үйірмелер",
+  "Помощь родителям": "Ата-анаға көмек",
+  "Питомцы": "Үй жануарлары",
+  "Ветеринар": "Ветеринар",
+  "Благотворительность": "Қайырымдылық",
+  "Связь и учёба": "Байланыс және оқу",
+  "Мобильная связь": "Ұялы байланыс",
+  "Интернет": "Интернет",
+  "Подписки": "Жазылымдар",
+  "Приложения": "Қолданбалар",
+  "Образование": "Білім",
+  "Книги": "Кітаптар",
+  "Курсы": "Курстар",
+  "Канцелярия": "Кеңсе тауарлары",
+  "Работа": "Жұмыс",
+  "Досуг": "Демалыс",
+  "Развлечения": "Ойын-сауық",
+  "Кино": "Кино",
+  "Концерты": "Концерттер",
+  "Игры": "Ойындар",
+  "Хобби": "Хобби",
+  "Подарки": "Сыйлықтар",
+  "Дни рождения": "Туған күндер",
+  "Праздники": "Мерекелер",
+  "Сборы с коллегами": "Әріптестермен жиналыс",
+  "Турбаза": "Демалыс базасы",
+  "Путешествия": "Саяхат",
+  "Авиабилеты": "Әуе билеттері",
+  "Поезда": "Пойыздар",
+  "Отели": "Қонақүйлер",
+  "Другое": "Басқа",
+  "Быстрый выбор": "Жылдам таңдау",
+  "·  Изменить": "·  Өзгерту",
+  "Выбрать категорию": "Санатты таңдау",
+  "Поиск или своя категория": "Іздеу немесе өз санатыңыз",
+  "Использовать «": "Қолдану «",
+  "Зарплата": "Жалақы",
+  "Подработка": "Қосымша жұмыс",
+  "Подарок": "Сыйлық",
+  "Проценты": "Сыйақы",
+  "Январь": "Қаңтар",
+  "Февраль": "Ақпан",
+  "Март": "Наурыз",
+  "Апрель": "Сәуір",
+  "Май": "Мамыр",
+  "Июнь": "Маусым",
+  "Июль": "Шілде",
+  "Август": "Тамыз",
+  "Сентябрь": "Қыркүйек",
+  "Октябрь": "Қазан",
+  "Ноябрь": "Қараша",
+  "Декабрь": "Желтоқсан",
+  "Укажите существующую дату не позднее сегодняшней": "Бүгіннен кеш емес дұрыс күнді көрсетіңіз",
+  "Выберите категорию расхода": "Шығыс санатын таңдаңыз",
+  "Закрыть": "Жабу",
+  "Добавит начальную сумму к балансу счёта один раз. В доходы она не входит.": "Бастапқы сома шотқа бір рет қосылады. Ол кіріске кірмейді.",
+  "Сумма в тенге": "Теңгемен сома",
+  "Откуда": "Қайдан",
+  "Счёт": "Шот",
+  "Куда": "Қайда",
+  "Категория": "Санат",
+  "Дата · ГГГГ-ММ-ДД": "Күні · ЖЖЖЖ-АА-КК",
+  "Комментарий": "Түсініктеме",
+  "Сохранить": "Сақтау",
+  "Главная": "Басты",
+  "Счета": "Шоттар",
+  "Депозиты": "Салымдар",
+  "Аналитика": "Талдау",
+  "Ещё": "Тағы",
+  "Доходы": "Кірістер",
+  "Все поступления": "Барлық түсімдер",
+  "Расходы": "Шығыстар",
+  "Покупки по категориям": "Санат бойынша сатып алулар",
+  "История": "Тарих",
+  "Операции и переводы": "Операциялар мен аударымдар",
+  "Бюджет": "Бюджет",
+  "Лимит на месяц": "Айлық шек",
+  "Инвестиции": "Инвестициялар",
+  "Брокерский счёт и акции": "Брокерлік шот және акциялар",
+  "Накопления": "Жинақ",
+  "Цели и прогресс": "Мақсаттар мен жетістіктер",
+  "Долги": "Қарыздар",
+  "Кому и сколько": "Кімге және қанша",
+  "Планы": "Жоспарлар",
+  "Будущие траты": "Алдағы шығындар",
+  "Регулярные платежи": "Тұрақты төлемдер",
+  "Каждый месяц": "Ай сайын",
+  "Настройки": "Баптаулар",
+  "Карты и анимация": "Карталар мен анимация",
+  "Карта": "Карта",
+  "БЦК": "БЦК",
+  "Наличные": "Қолма-қол ақша",
+  "Депозит": "Салым",
+  "Брокер": "Брокер",
+  "В кошельке": "Әмиянда",
+  "Остаток на карте": "Картадағы қалдық",
+  "Свернуть ↑": "Жию ↑",
+  "Все карты и наличные ↓": "Карталар мен қолма-қол ақша ↓",
+  "Нажмите на нужный счёт": "Қажетті шотты басыңыз",
+  "Для новых операций выбран счёт «": "Жаңа операцияларға таңдалған шот «",
+  "Лимиты на месяц": "Айлық шектер",
+  "Общий лимит учитывает все расходы. Лимиты категорий входят в него. Переводы между счетами не учитываются.": "Жалпы шекке барлық шығыс, соның ішінде санат шектері кіреді. Шоттар арасындағы аударымдар есептелмейді.",
+  "По категории": "Санат бойынша",
+  "Все расходы": "Барлық шығыс",
+  "Сумма лимита": "Шек сомасы",
+  "Лимит в ₸": "Шек, ₸",
+  "На что? Например, обеды на работе": "Не үшін? Мысалы, жұмыстағы түскі ас",
+  "в категории «": "санат бойынша «",
+  "за месяц": "ай бойынша",
+  "Обновить лимит": "Шекті жаңарту",
+  "Сохранить лимит": "Шекті сақтау",
+  "Удалить лимит": "Шекті жою",
+  "Удалить лимит?": "Шекті жоясыз ба?",
+  "Отмена": "Бас тарту",
+  "Удалить": "Жою",
+  "Изменить": "Өзгерту",
+  "Превышение": "Артық шығын",
+  "Осталось": "Қалды",
+  "Проверьте дату открытия": "Ашылған күнін тексеріңіз",
+  "Укажите годовую ставку, например 14,5%": "Жылдық мөлшерлемені көрсетіңіз, мысалы 14,5%",
+  "Укажите срок в месяцах": "Мерзімді аймен көрсетіңіз",
+  "Условия депозита": "Салым шарттары",
+  "Банк и название": "Банк және атауы",
+  "Kaspi Депозит": "Kaspi Депозит",
+  "Номинальная ставка, % годовых": "Номиналды жылдық мөлшерлеме, %",
+  "Например, 14,5": "Мысалы, 14,5",
+  "Срок прогноза, месяцев": "Болжам мерзімі, ай",
+  "Пополнение в конце месяца, ₸": "Ай соңындағы толықтыру, ₸",
+  "Уже на депозите, ₸": "Салымдағы ақша, ₸",
+  "Укажите остаток до начала учёта. Для перевода с карты оставьте 0 и нажмите «Пополнить» после сохранения.": "Есеп басталғанға дейінгі қалдықты көрсетіңіз. Картадан аудару үшін 0 қалдырып, сақтаған соң «Толықтыру» түймесін басыңыз.",
+  "Дата открытия · ГГГГ-ММ-ДД": "Ашылған күні · ЖЖЖЖ-АА-КК",
+  "Цель, ₸ · 0 без цели": "Мақсат, ₸ · 0 болса, мақсат жоқ",
+  "Добавлять проценты к вкладу каждый месяц": "Сыйақыны салымға ай сайын қосу",
+  "Сохранить условия": "Шарттарды сақтау",
+  "Укажите название": "Атауын көрсетіңіз",
+  "Отменить": "Бас тарту",
+  "Ежемесячная капитализация": "Ай сайынғы капиталдандыру",
+  "Выплата процентов отдельно": "Сыйақы бөлек төленеді",
+  "Изменить условия": "Шарттарды өзгерту",
+  "Свернуть график": "Кестені жию",
+  "График по месяцам": "Айлық кесте",
+  "Месяц · проценты за месяц · всего с выплатами": "Ай · айлық сыйақы · төлемдермен бірге",
+  "Расчёт от текущего остатка на выбранный срок. Ставка делится на 12. Для учёта реальных денег используйте «Пополнить» и «Записать проценты». Автоматических списаний нет.": "Болжам ағымдағы қалдық пен таңдалған мерзімге негізделген. Жылдық мөлшерлеме 12-ге бөлінеді. Нақты сомаларды «Толықтыру» және «Сыйақыны жазу» арқылы енгізіңіз. Ақша автоматты түрде алынбайды.",
+  "Расходы по категориям": "Санат бойынша шығыстар",
+  "За этот период расходов пока нет.": "Бұл кезеңде шығыс жоқ.",
+  "Потрачено": "Жұмсалды",
+  "Тикер": "Тикер",
+  "Количество акций": "Акция саны",
+  "Цена за акцию": "Бір акцияның бағасы",
+  "Цель": "Мақсат",
+  "Нужно собрать": "Қажет сома",
+  "Уже накоплено": "Жиналды",
+  "Имя": "Аты",
+  "Сумма долга": "Қарыз сомасы",
+  "Что купить": "Не алу керек",
+  "Сумма": "Сома",
+  "Платёж": "Төлем",
+  "День месяца": "Айдың күні",
+  "Заполните название": "Атауын енгізіңіз",
+  "Укажите целое количество акций": "Акция санын бүтін санмен енгізіңіз",
+  "Введите день от 1 до 31": "1 мен 31 аралығындағы күнді енгізіңіз",
+  "Слишком большая сумма": "Сома тым үлкен",
+  "Акции по вашей оценке": "Өз бағаңыз бойынша акциялар",
+  "Записи для учёта. Баланс счетов меняют только операции.": "Бұл есепке арналған жазбалар. Шот қалдығын тек операциялар өзгертеді.",
+  "Мне должны": "Маған қарыз",
+  "Я должен": "Мен қарызбын",
+  "Обновить сумму": "Соманы жаңарту",
+  "Обновить цену": "Бағаны жаңарту",
+  "Удалить запись?": "Жазбаны жоясыз ба?",
+  "Добавить": "Қосу",
+  "Сохранить изменения": "Өзгерістерді сақтау",
+  "Не удалось обработать очередь. Проверьте доступ и историю.": "Кезекті өңдеу мүмкін болмады. Рұқсат пен тарихты тексеріңіз.",
+  "Не удалось выполнить действие": "Әрекет орындалмады",
+  "Проверьте выбранную карту": "Таңдалған картаны тексеріңіз",
+  "История изменилась. Проверьте совпадения ещё раз.": "Тарих өзгерді. Сәйкестіктерді қайта тексеріңіз.",
+  "Добавлено операций:": "Қосылған операциялар саны:",
+  "· изменить": "· өзгерту",
+  "Запомним выбор для этого описания.": "Осы сипаттама үшін таңдауды сақтаймыз.",
+  "Android даёт доступ ко всем уведомлениям. SALDORA обрабатывает только Kaspi.kz на устройстве. Покупки и поступления с пометкой Gold и известной категорией добавляются автоматически при открытом приложении. Остальные распознанные операции ждут проверки.": "Android барлық хабарландыруларға рұқсат береді. SALDORA құрылғыда тек Kaspi.kz хабарландыруларын өңдейді. Қолданба ашық кезде Gold белгісі мен санаты белгілі сатып алулар мен түсімдер автоматты түрде қосылады. Қалған операциялар тексеруді күтеді.",
+  "Сначала выберите Kaspi Gold в разделе «Счета».": "Алдымен «Шоттар» бөлімінде Kaspi Gold картасын таңдаңыз.",
+  "Автоучёт": "Автоматты есеп",
+  "Доступ Android разрешён": "Android рұқсат берді",
+  "Нет доступа Android": "Android рұқсаты жоқ",
+  "Доступ к уведомлениям Android": "Android хабарландыруларына рұқсат",
+  "Подождите…": "Күте тұрыңыз…",
+  "Сверить выписку PDF": "PDF үзіндісін салыстыру",
+  "Не нашли операций. Выберите текстовую выписку Kaspi Gold на русском языке.": "Операциялар табылмады. Орыс тіліндегі Kaspi Gold мәтіндік үзіндісін таңдаңыз.",
+  "Только выписка своей карты Gold. Переводы и возвраты внесите вручную. Сверьте суммы перед добавлением.": "Тек өз Gold картаңыздың үзіндісі. Аударымдар мен қайтарымдарды қолмен енгізіңіз. Қоспас бұрын сомаларды тексеріңіз.",
+  "Проверить следующую": "Келесісін тексеру",
+  "Последние из Kaspi": "Kaspi соңғы операциялары",
+  "Уведомление": "Хабарландыру",
+  "Выписка": "Үзінді",
+  "Добавить выбранные": "Таңдалғандарды қосу",
+  "Пропустить": "Өткізіп жіберу",
+  "Вклад ·": "Салым ·",
+  "Такой вклад уже есть. Допишите название цели к банку.": "Мұндай салым бар. Банк атауына мақсатты қосыңыз.",
+  "Начальный остаток": "Бастапқы қалдық",
+  "Не удалось сохранить вклад": "Салым сақталмады",
+  "Не удалось сохранить изменения": "Өзгерістер сақталмады",
+  "На этом счёте уже есть начальный остаток": "Бұл шотта бастапқы қалдық бар",
+  "Не удалось записать операцию на телефон": "Операция телефонға сақталмады",
+  "Не удалось удалить запись": "Жазба жойылмады",
+  "Добавить отдельную карту": "Жеке карта қосу",
+  "Новый счёт начнёт с нуля.": "Жаңа шот нөлден басталады.",
+  "Добавить отдельную карту?": "Жеке карта қосасыз ба?",
+  "· Новый счёт с нулевым остатком. Для смены банка текущей карты откройте настройки.": "· Жаңа шоттағы қалдық нөлге тең. Қазіргі картаның банкін баптаулардан ауыстырыңыз.",
+  "На депозите сейчас": "Қазір депозитте",
+  "Свободно у брокера": "Брокердегі бос ақша",
+  "Доступно сейчас": "Қазір қолжетімді",
+  "Карты и наличные": "Карталар мен қолма-қол ақша",
+  "Отдельно от доступных денег": "Қолжетімді ақшадан бөлек",
+  "Без стоимости акций": "Акциялардың құнын қоспағанда",
+  "Куда ушли деньги": "Ақша қайда жұмсалды",
+  "На депозит и брокерский счёт": "Депозитке және брокерлік шотқа",
+  "Вернулось на карты и в наличные": "Кар­таларға және қолма-қол қайтарылды",
+  "Переводы между своими счетами не входят в расходы.": "Өз шоттарыңыз арасындағы аударымдар шығысқа кірмейді.",
+  "Назад": "Артқа",
+  "Неделя": "Апта",
+  "Месяц": "Ай",
+  "Эта неделя": "Осы апта",
+  "Прошлая неделя": "Өткен апта",
+  "Предыдущий месяц": "Алдыңғы ай",
+  "Следующий месяц": "Келесі ай",
+  "Все вклады": "Барлық салымдар",
+  "+ Вклад": "+ Салым",
+  "₸/мес.": "₸/ай",
+  "Настроить условия": "Шарттарды баптау",
+  "Внести начальный остаток": "Бастапқы қалдықты енгізу",
+  "Кошелёк": "Әмиян",
+  "＋ Карта": "＋ Карта",
+  "Все счета ›": "Барлық шоттар ›",
+  "Оставить одну Kaspi Gold с историей": "Тарихы бар бір Kaspi Gold қалдыру",
+  "Перевести со счёта «": "Аударым жасалатын шот «",
+  "Пополнить": "Толықтыру",
+  "Вывести": "Шешіп алу",
+  "Записать проценты": "Сыйақыны тіркеу",
+  "Доходы минус расходы": "Кіріс пен шығыс айырмасы",
+  "Расходы по дням": "Күндер бойынша шығыс",
+  "Расходы по неделям, с 1-го числа": "Айдың 1-інен бастап апталық шығыс",
+  "Пн": "Дс",
+  "Вт": "Сс",
+  "Ср": "Ср",
+  "Чт": "Бс",
+  "Пт": "Жм",
+  "Сб": "Сб",
+  "Вс": "Жс",
+  "Мало данных": "Дерек аз",
+  "Как сэкономить": "Қалай үнемдеуге болады",
+  "За период нет расходов. Добавьте покупки для анализа.": "Бұл кезеңде шығыс жоқ. Талдау үшін сатып алған заттарды қосыңыз.",
+  "Пока нет трат на кафе, такси или досуг. Проверьте разбивку ниже и выберите необязательные покупки.": "Кафе, такси немесе демалыс шығыны жоқ. Төменнен міндетті емес шығындарды таңдаңыз.",
+  "Анимация": "Анимация",
+  "Движение отключено в системе.": "Жүйеде анимация өшірілген.",
+  "Оформление первой карты": "Бірінші картаның көрінісі",
+  "Добавить доход": "Кіріс қосу",
+  "Добавить расход": "Шығыс қосу",
+  "· за месяц": "· ай бойынша",
+  "Операции за месяц": "Айдағы операциялар",
+  "Последние операции": "Соңғы операциялар",
+  "Все ›": "Барлығы ›",
+  "За месяц записей пока нет.": "Осы айда жазбалар жоқ.",
+  "Введите сумму с точностью до тиына": "Соманы тиынға дейін енгізіңіз",
+  "Сумма должна быть больше нуля": "Сома нөлден үлкен болуы керек",
+  "Проверьте счета и сумму": "Шоттар мен соманы тексеріңіз",
+  "Сумма превышает допустимый предел": "Сома рұқсат етілген шектен асты",
+  "Проверьте суммы, срок от 1 до 120 месяцев и ставку от 0 до 100%": "Сомаларды, мерзімді (1–120 ай) және мөлшерлемені (0–100%) тексеріңіз",
+  "Заметка поясняет цель. Считаются все траты": "Ескертпе мақсатты түсіндіреді. Барлық шығыс есептеледі",
+  "из": "ішінен",
+  "% годовых ·": "% жылдық ·",
+  "мес.": "ай",
+  "Прогноз с процентами за": "Сыйақымен болжам",
+  "шт. ×": "дана ×",
+  "· выбрано": "· таңдалды",
+  "В среднем за день уходило": "Орташа күндік шығыс",
+  ". Самая крупная статья —": ". Ең үлкен шығыс —",
+  "Попробуйте лимит": "Ұсынылатын лимит",
+  "на следующие": "алдағы",
+  "дн.": "күнге",
+  "Можно оставить": "Үнемдеуге болатын сома",
+  "при сокращении на 10%": "егер шығысты 10% азайтсаңыз",
+  "Записанные расходы выше поступлений на": "Шығыстың кірістен асқан сомасы",
+  ". Проверьте, все ли доходы внесены.": ". Барлық кірісті тіркегеніңізді тексеріңіз.",
+  "Выберите банк для счёта «": "Мына шот үшін банк таңдаңыз «",
+  "». Остаток и операции сохранятся. Подключения к банку нет.": "». Қалдық пен операциялар сақталады. Банкке қосылмайды.",
+  "Сумма товаров должна совпадать с оплатой": "Тауарлар сомасы төлем сомасына тең болуы керек",
+  "Разные покупки": "Әртүрлі сатып алулар",
+  "Оплата:": "Төлем:",
+  "Убрать": "Алып тастау",
+  "В чеке:": "Чек сомасы:",
+  "Цена товара или сумма покупки": "Тауар бағасы немесе сатып алу сомасы",
+  "Что купили? Например, сигареты": "Не алдыңыз? Мысалы, темекі",
+  "+ Ещё товар": "+ Тағы тауар",
+  "Укажите сумму каждой позиции. Последний товар добавится при сохранении.": "Әр тауардың сомасын енгізіңіз. Соңғы тауар сақтаған кезде қосылады.",
+  "Найти товар или категорию": "Тауарды немесе санатты іздеу",
+  "По поиску:": "Іздеу бойынша:",
+  "Ничего не найдено": "Ештеңе табылмады",
+  "Состав чека": "Чектегі тауарлар"
+}
+function tr(s){
+ if(!kazakh||typeof s!=='string')return s
+ const key=s.trim()
+ if(typeof kk[key]==='string')return s.replace(key,()=>kk[key])
+ for(const p of ['Для новых операций выбран счёт «','Перевести со счёта «','Вклад ·','Использовать «','в категории «','Добавлено операций:','→ ']){
+  if(key.length>p.length&&key.startsWith(p))return s.replace(key,()=>tr(p)+tr(key.slice(p.length)))
+ }
+ for(const p of ['· за месяц','·  Изменить','· изменить','· Новый счёт с нулевым остатком. Для смены банка текущей карты откройте настройки.']){
+  if(key.length>p.length&&key.endsWith(p))return s.replace(key,()=>tr(key.slice(0,-p.length))+tr(p))
+ }
+ return s.replace('₸/мес.','₸/ай')
+}
+function notify(title,msg,buttons){
+ Alert.alert(tr(title),tr(msg),buttons?.map(b=>({...b,text:tr(b.text)})))
+}
