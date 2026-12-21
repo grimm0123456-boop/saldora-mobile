@@ -120,10 +120,10 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
     <SafeAreaView style={{flex:1,backgroundColor:paper}}>
       <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:14}}>
-          <View style={line}><T size={22} b>Новая запись</T><Button label="Закрыть" onPress={close}/></View>
+<Rise motion={motion} key={kind}>          <View style={line}><T size={22} b>{kinds[kind]}</T><Button label="Закрыть" onPress={close}/></View>
           <Choices items={Object.entries(kinds)} value={kind} onChange={k=>{setKind(k);setCategory('');setError('')}}/>
           {kind==='opening'&&<T c={muted}>Добавит начальную сумму к балансу счёта один раз. В доходы она не входит.</T>}
-          <TextInput accessibilityLabel="Сумма в тенге" style={[field,{fontSize:32,fontWeight:'700'}]} placeholder="0,00 ₸" placeholderTextColor={muted} keyboardType="decimal-pad" value={value} onChangeText={setValue}/>
+<LinearGradient colors={kind==='expense'?['#B51654','#DC4331']:kind==='income'?['#006255','#008867']:gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:20,padding:16,gap:6}}><T b c="white">{accounts[src]}{kind==='transfer'?' → '+accounts[dst]:''}</T>          <TextInput accessibilityLabel="Сумма в тенге" style={[{color:'white',paddingVertical:8,fontSize:32,fontWeight:'700'}]} placeholder="0,00 ₸" placeholderTextColor="#FFFFFFCA" keyboardType="decimal-pad" value={value} onChangeText={setValue}/></LinearGradient></Rise>
           <T b>{kind==='transfer'?'Откуда':'Счёт'}</T>
           <Choices items={options} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/>
           {kind==='transfer'&&<><T b>Куда</T><Choices items={options.filter(([i])=>i!==src)} value={dst} onChange={setDst}/></>}
@@ -173,6 +173,12 @@ function Artwork({bank}){
  </Svg>
 }
 function Card({name,n,width,onPress,bank=name}){
+ if(name==='Наличные')return <Tap onPress={onPress} label={name+' '+money(n)} style={{width}}>
+ <LinearGradient colors={['#0D9876','#06574F','#063339']} start={{x:0,y:0}} end={{x:1,y:1}} style={{width:'100%',minHeight:178,aspectRatio:1.65,borderRadius:20,overflow:'hidden',justifyContent:'space-between',padding:19}}>
+ {[0,1,2,3,4,5].map(i=><View key={i} style={{position:'absolute',right:-58+i*7,top:16+i*3,width:172,height:93,borderRadius:14,borderWidth:2,borderColor:'#A1FFCE55',transform:[{rotate:(-36+i*5)+'deg'}]}}/>)}
+ <View style={{...line,justifyContent:'flex-start'}}><Coins color="#BCFFE0" size={26}/><T b c="white" size={18}>Наличные</T></View>
+ <View style={{gap:4}}><T c="#C6FFEA" size={13}>В кошельке</T><Amount n={n}/></View>
+ </LinearGradient></Tap>
  const gold=bank==='Kaspi Gold', fg=gold?'#38250D':'white'
  return <Tap onPress={onPress} style={{width}} label={name+' '+money(n)}>
  <LinearGradient colors={banks[bank]||banks['Карта']} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:20,overflow:'hidden',width:'100%',minHeight:178,aspectRatio:1.65,justifyContent:'space-between'}}>
@@ -184,6 +190,86 @@ function Card({name,n,width,onPress,bank=name}){
  <View style={line}><View style={{flex:1}}><Amount n={n}/></View>
  <View style={{flexDirection:'row'}}><View style={{width:29,height:29,borderRadius:15,backgroundColor:'#FA2338'}}/><View style={{width:29,height:29,borderRadius:15,marginLeft:-11,backgroundColor:'#FFAD15',opacity:.91}}/></View></View>
  </LinearGradient></LinearGradient></Tap>
+}
+function Rise({motion,children}){
+ const v=useRef(new Animated.Value(motion?0:1)).current
+ useEffect(()=>{
+  if(!motion){v.setValue(1);return}
+  const a=Animated.spring(v,{toValue:1,friction:8,tension:95,useNativeDriver:true})
+  a.start();return ()=>a.stop()
+ },[motion])
+ return <Animated.View style={{gap:12,opacity:v.interpolate({inputRange:[0,1],outputRange:[.4,1],extrapolate:'clamp'}),transform:[{translateY:v.interpolate({inputRange:[0,1],outputRange:[26,0]})},{scale:v.interpolate({inputRange:[0,1],outputRange:[.94,1]})}]}}>{children}</Animated.View>
+}
+function Deck({cardIds,activeCard,accounts,balance,width,update,motion,scroll}){
+ const {blue,soft,muted}=usePalette()
+ const [expanded,set]=useState(false)
+ const v=useRef(new Animated.Value(0)).current,y=useRef(0)
+ const rest=cardIds.filter(i=>i!==activeCard)
+ useEffect(()=>{
+  const toValue=expanded?1:0
+  if(!motion){v.setValue(toValue);return}
+  const a=Animated.spring(v,{toValue,overshootClamping:true,tension:110,friction:11,useNativeDriver:false})
+  a.start();return ()=>a.stop()
+ },[motion,expanded])
+ function choose(i){
+  if(i!==activeCard&&!update({activeCard:i}))return
+  set(i===activeCard&&!expanded)
+  scroll.current?.scrollTo({y:y.current,animated:motion})
+ }
+ const card=i=><Card name={accounts[i]} n={balance(i)} width={width} onPress={()=>choose(i)}/>
+ return <View onLayout={e=>{y.current=e.nativeEvent.layout.y}}>
+  <Tap style={{...line,paddingBottom:10}} onPress={()=>choose(activeCard)}>
+   <T b style={{flex:1}}>{accounts[activeCard]}</T><T b c={blue}>{expanded?'Свернуть ↑':'Все карты и наличные ↓'}</T>
+  </Tap>
+  {card(activeCard)}
+  {!expanded&&rest.slice(0,2).map((i,j)=><View key={i} style={{height:7,marginHorizontal:12+j*12,borderBottomLeftRadius:14,borderBottomRightRadius:14,backgroundColor:i===1?'#0A9879':(banks[accounts[i]]||banks['Карта'])[0]}}/>)}
+  <Animated.View pointerEvents={expanded?'auto':'none'} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded?'auto':'no-hide-descendants'} style={{overflow:'hidden',height:v.interpolate({inputRange:[0,1],outputRange:[0,rest.length*(Math.max(178,width/1.65)+12)]})}}>
+   {rest.map(i=><View key={i} style={{paddingTop:12}}>{card(i)}</View>)}
+  </Animated.View>
+  {!expanded&&activeCard!==1&&<Tap style={{...line,marginTop:10,backgroundColor:soft,padding:12,borderRadius:16}} onPress={()=>choose(1)}><Coins color={blue} size={21}/><T b style={{flex:1}}>Наличные</T><T b>{money(balance(1))}</T><ChevronRight color={blue} size={16}/></Tap>}
+  <T size={13} c={muted} style={{marginTop:10}}>{expanded?'Нажмите на нужный счёт':'Для новых операций выбран счёт «'+accounts[activeCard]+'»'}</T>
+ </View>
+}
+function Budget({prefs,update,data,month,motion,rows,scroll}){
+ const {field,muted,red,green,blue}=usePalette()
+ const key='limits:'+month
+ const limits=prefs[key]||[]
+ const total=prefs[month]||0
+ const [cat,setCat]=useState(null),[amount,setAmount]=useState(''),[note,setNote]=useState('')
+ function edit(category){
+  const item=limits.find(l=>l.category===category)
+  setCat(category)
+  const n=category===null?0:category?item?.amount:total
+  setAmount(n?(n/100).toFixed(2).replace('.',','):'')
+  setNote(item?.note||'')
+ }
+ function write(n){
+  const next=limits.filter(l=>l.category!==cat)
+  if(n&&(cat||note.trim()))next.push({category:cat,amount:n,note:note.trim()})
+  if(update({[key]:next,...(cat?{}:{[month]:n})}))edit(null)
+ }
+ const items=[...(total?[{category:'',amount:total,note:limits.find(l=>!l.category)?.note}]:[]),...limits.filter(l=>l.category)]
+ return <>
+ <Panel><T b size={19}>Лимиты на месяц</T><T c={muted}>Общий лимит учитывает все расходы. Лимиты категорий входят в него. Переводы между счетами не учитываются.</T>
+ <Choices items={[[null,'По категории'],['','Все расходы']]} value={cat===''?'':null} onChange={edit}/>
+ {cat!==''&&<ExpensePicker previous={[...new Set([...rows.filter(r=>r.kind==='expense').map(r=>r.category),...limits.map(l=>l.category).filter(Boolean)])]} value={cat} select={edit}/>}
+ {cat!==null&&<Rise motion={motion} key={cat}>
+ <T b>{cat||'Все расходы'} · {month}</T>
+ <TextInput style={field} placeholderTextColor={muted} accessibilityLabel="Сумма лимита" placeholder="Лимит в ₸" keyboardType="decimal-pad" value={amount} onChangeText={setAmount}/>
+ <TextInput style={field} placeholderTextColor={muted} placeholder="На что? Например, обеды на работе" maxLength={90} value={note} onChangeText={setNote}/>
+ <T c={muted} size={13}>Заметка поясняет цель. Считаются все траты {cat?'в категории «'+cat+'»':'за месяц'}.</T>
+ <Button active label={items.some(l=>l.category===cat)?'Обновить лимит':'Сохранить лимит'} onPress={()=>{try{write(parseAmount(amount))}catch(e){Alert.alert(e.message)}}}/>
+ {items.some(l=>l.category===cat)&&<Button label="Удалить лимит" onPress={()=>Alert.alert('Удалить лимит?',cat||'Все расходы',[{text:'Отмена'},{text:'Удалить',style:'destructive',onPress:()=>write(0)}])}/>}
+ </Rise>}</Panel>
+ {items.map(l=>{
+ const used=l.category?(data.groups.find(([k])=>k===l.category)?.[1]||0):data.expense
+ const left=l.amount-used
+ return <Panel key={l.category}><View style={line}><T b size={18} style={{flex:1}}>{l.category||'Все расходы'}</T><Button label="Изменить" onPress={()=>{edit(l.category);scroll.current?.scrollTo({y:0,animated:motion})}}/></View>
+ {!!l.note&&<T c={muted}>{l.note}</T>}
+ <T b c={left<0?red:green} size={19}>{left<0?'Превышение ':'Осталось '}{money(Math.abs(left))}</T>
+ <Progress motion={motion} value={used/l.amount} color={blue}/><T>Потрачено {money(used)} из {money(l.amount)}</T></Panel>
+ })}
+ </>
 }
 function depositInput(value){
  return String(value??'0').replace(/[ \u00a0\u202f]/g,'').replace(/^0+(?=\d)/,'')
@@ -497,7 +583,7 @@ function WalletScreen(){
       setEdit(null)
     } catch {lock.current=false;throw Error('Не удалось записать операцию на телефон')}
   }
-  function open(kind,src=0,dst=2){lock.current=false;setEdit({kind,src,dst,deposit:ids.includes(src)})}
+  function open(kind,src=activeCard,dst=src===1?0:1){lock.current=false;setEdit({kind,src,dst,deposit:ids.includes(src)})}
   function remove(r){
     Alert.alert('Удалить запись?',r.category+' · '+money(r.amount),[
       {text:'Отмена',style:'cancel'},{text:'Удалить',style:'destructive',onPress:()=>{
@@ -506,7 +592,7 @@ function WalletScreen(){
       }}])
   }
 
-  const [reduced,R]=useState(false),[width,W]=useState(320),[limit,L]=useState('')
+  const [reduced,R]=useState(false),[width,W]=useState(320),[showAdd,setShowAdd]=useState(false)
   const motion=!reduced&&prefs.motion!==false
   const anim=useRef(new Animated.Value(1)).current
   useEffect(()=>{
@@ -524,13 +610,15 @@ function WalletScreen(){
     const a=Animated.timing(anim,{toValue:1,duration:290,useNativeDriver:true})
     a.start();return ()=>a.stop()
   },[tab,month,motion,weekly,offset])
-  function go(i){addDep(false);setTab(i);L('');scroll.current?.scrollTo({y:0,animated:false})}
-  const cardIds=accounts.map((_,i)=>i).filter(i=>i===0||(i>=4&&!ids.includes(i)))
+  function go(i){addDep(false);setTab(i);setShowAdd(false);scroll.current?.scrollTo({y:0,animated:false})}
+  const cardIds=accounts.map((_,i)=>i).filter(i=>i<=1||(i>=4&&!ids.includes(i)))
+  const activeCard=cardIds.includes(prefs.activeCard)?prefs.activeCard:0
   const balance=i=>data.balances[i]
   const acct=tab===2?dep:tab===9?3:null
   const kind=tab===5?'income':tab===6?'expense':null
-  const list=entries.filter(r=>acct!==null?r.src===acct||r.dst===acct:!kind||r.kind===kind)
-  const budget=prefs[month]||0
+  const list=entries.filter(r=>tab===1?r.src===activeCard||r.dst===activeCard:acct!==null?r.src===acct||r.dst===acct:!kind||r.kind===kind)
+  const addCardPanel=<>   <Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
+   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>Alert.alert('Добавить отдельную карту?',b+' · Новый счёт с нулевым остатком. Для смены банка текущей карты откройте настройки.',[{text:'Отмена'},{text:'Добавить',onPress:()=>{if(update({activeCard:accounts.length,[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel></>
   const hero=<LinearGradient colors={gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{padding:20,borderRadius:radius,overflow:'hidden',gap:7}}>
     {Array.from({length:10},(_,i)=><View key={i} pointerEvents="none" style={{position:'absolute',right:-145+i*10,top:-128+i*5,width:226,height:226,borderRadius:113,borderWidth:1.3,borderColor:'#D7C5FF58'}}/>)}
     <T c="#EFEAFF">{acct!==null?tab===2?'На депозите сейчас':'Свободно у брокера':'Доступно сейчас'}</T>
@@ -553,7 +641,7 @@ function WalletScreen(){
   </View>
   {tab===3&&<Choices items={[[true,'Неделя'],[false,'Месяц']]} value={weekly} onChange={setWeekly}/>}
   {tab===3&&weekly&&<View style={line}><Button label="‹" onPress={()=>setOffset(offset-1)}/><T b>{offset===0?'Эта неделя':offset===-1?'Прошлая неделя':'Неделя'}</T><Button label="›" disabled={!offset} onPress={()=>setOffset(offset+1)}/></View>}
-  {!(tab===3&&weekly)&&[0,2,3,5,6,7,8,9,12].includes(tab)&&<View style={line}>
+  {!(tab===3&&weekly)&&[0,1,2,3,5,6,7,8,9,12].includes(tab)&&<View style={line}>
   <Tap label="Предыдущий месяц" onPress={()=>shift(-1)}><Icon icon={ChevronLeft}/></Tap><T b size={17}>{months[m-1]} {year}</T>
   <Pressable disabled={month>=current} accessibilityLabel="Следующий месяц" onPress={()=>shift(1)}><Icon icon={ChevronRight} color={month>=current?'#B6AFCE':blue}/></Pressable></View>}
   {tab===2&&<Panel><View style={line}><T b size={18}>Все вклады</T><Button label="+ Вклад" active onPress={()=>addDep(true)}/></View>
@@ -568,16 +656,17 @@ function WalletScreen(){
   {!rows.length&&<Button label="Внести начальный остаток" onPress={()=>open('opening')}/>}
   </>}
   {(tab===0||tab===1)&&<>
-  <View style={line}><T b size={19}>Мои карты</T><Button label={tab?'＋ Карта':'Все счета ›'} onPress={()=>go(tab?14:1)}/></View>
+  <View style={line}><T b size={19}>Кошелёк</T><Button label={tab?(showAdd?'Закрыть':'＋ Карта'):'Все счета ›'} onPress={()=>tab?setShowAdd(!showAdd):go(1)}/></View>
  {fix&&<Button active label="Оставить одну Kaspi Gold с историей" onPress={()=>{const patch=relabel(prefs,read());if(patch)update(patch)}}/>}
-  <ScrollView horizontal showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={width*.85+12} contentContainerStyle={{gap:12}}>
-  {cardIds.map(i=><Card key={i} width={cardIds.length===1?width:width*.85} name={accounts[i]} n={balance(i)} onPress={()=>tab?open('transfer',i):go(1)}/>)}</ScrollView>
-  {tab===1&&<><T c={muted}>Нажмите карту для перевода. Банк можно выбрать в настройках.</T>
-  <Panel>{[1,...ids,3].map(i=><Tap key={i} style={line} onPress={()=>i===1?open('transfer',1):i===3?go(9):(selectDep(i),go(2))}><Icon icon={[null,Coins,Landmark,ChartNoAxesCombined][i]||Landmark}/><T style={{flex:1}}>{accounts[i]}</T><T b>{money(balance(i))}</T><ChevronRight color={blue} size={16}/></Tap>)}</Panel>
-  <Button label="Перевести между счетами" active onPress={()=>open('transfer')}/><Button label="Внести начальный остаток" onPress={()=>open('opening')}/></>}
+  {tab===1&&showAdd&&addCardPanel}
+  <Deck key={tab} {...{cardIds,activeCard,accounts,balance,width,update,motion,scroll}}/>
+
+  {tab===1&&<><Button label={'Перевести со счёта «'+accounts[activeCard]+'»'} active onPress={()=>open('transfer')}/>
+  <Panel>{[...ids,3].map(i=><Tap key={i} style={line} onPress={()=>i===3?go(9):(selectDep(i),go(2))}><Icon icon={[null,Coins,Landmark,ChartNoAxesCombined][i]||Landmark}/><T style={{flex:1}}>{accounts[i]}</T><T b>{money(balance(i))}</T><ChevronRight color={blue} size={16}/></Tap>)}</Panel>
+<Button label="Внести начальный остаток" onPress={()=>open('opening')}/></>}
   </>}
 
-  {acct!==null&&!adding&&<><View style={line}><Button wide active label="Пополнить" onPress={()=>open('transfer',0,acct)}/><Button wide label="Вывести" onPress={()=>open('transfer',acct,0)}/></View>
+  {acct!==null&&!adding&&<><View style={line}><Button wide active label="Пополнить" onPress={()=>open('transfer',activeCard,acct)}/><Button wide label="Вывести" onPress={()=>open('transfer',acct,activeCard)}/></View>
   {tab===2&&<><Button label="Записать проценты" onPress={()=>open('income',dep)}/><Deposit key={dep} p={deposits[dep]} commit={commitDeposit} allowInitial={!deposits[dep]&&!rows.some(r=>r.src===dep||r.dst===dep)} balance={balance(dep)} motion={motion}/></>}</>}
   {tab===4&&<Panel>{pages.slice(5).map(([s,G,h],i)=><Tap key={s} style={{...line,paddingVertical:4}} onPress={()=>go(i+5)}><Icon icon={G} color={i===0?green:i===1?red:blue}/><View style={{flex:1,gap:3}}><T b size={16}>{s}</T><T size={13} c={muted}>{h}</T></View><ChevronRight size={19} color={blue}/></Tap>)}</Panel>}
   {tab===3&&<Panel><T c={muted}>{stats.from} — {stats.to}</T><T b size={18}>Доходы минус расходы</T><Amount color={data.income>=data.expense?green:red} n={data.income-data.expense}/>
@@ -605,10 +694,10 @@ function WalletScreen(){
   }):<T>Пока нет трат на кафе, такси или досуг. Проверьте разбивку ниже и выберите необязательные покупки.</T>}
   {data.expense>data.income&&<T c={red}>Записанные расходы выше поступлений на {money(data.expense-data.income)}. Проверьте, все ли доходы внесены.</T>}
   </>}</Panel>}
-  {tab===8&&<Panel><T b>Лимит расходов на месяц</T>
-  {!!budget&&<><Amount color={budget<data.expense?red:green} n={budget-data.expense}/><Progress motion={motion} value={data.expense/budget}/><T>Потрачено {money(data.expense)} из {money(budget)}</T></>}
-  <TextInput style={{...field,backgroundColor:paper}} placeholderTextColor={muted} placeholder="Лимит в ₸" keyboardType="decimal-pad" value={limit} onChangeText={L}/>
-  <Button active label="Сохранить лимит" onPress={()=>{try{if(update({[month]:parseAmount(limit)}))L('')}catch(e){Alert.alert(e.message)}}}/></Panel>}
+  {tab===8&&<Budget key={month} {...{prefs,update,data,month,motion,rows,scroll}}/>}
+
+
+
   {[9,10,11,12,13].includes(tab)&&<Tracker key={tab+'-'+month} id={tab} {...{prefs,update,month,motion}}/>}
   <Bank visible={tab===14} {...{db,read,setRows,accounts,ids}}/>
   {tab===14&&<>
@@ -617,20 +706,20 @@ function WalletScreen(){
    {reduced&&<T>Движение отключено в системе.</T>}</Panel>
    <Panel><T size={18} b>Оформление первой карты</T><T c={muted}>Выберите банк для счёта «{accounts[0]}». Остаток и операции сохранятся. Подключения к банку нет.</T>
    <Card width="100%" name={accounts[0]} n={balance(0)} onPress={()=>go(1)}/>
-   <Choices items={Object.keys(banks).slice(0,-3).filter(b=>!(prefs.cards||[]).includes(b)).map(b=>[b,b])} value={accounts[0]} onChange={bank=>update({bank})}/></Panel>
-   <Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
-   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>Alert.alert('Добавить отдельную карту?',b+' · Новый счёт с нулевым остатком. Для смены банка текущей карты выберите банк выше.',[{text:'Отмена'},{text:'Добавить',onPress:()=>{if(update({[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel>
+   <Choices items={Object.keys(banks).slice(0,-3).filter(b=>!slots.includes(b)).map(b=>[b,b])} value={accounts[0]} onChange={bank=>update({bank})}/></Panel>
+{addCardPanel}
+
   </>}
   {kind&&<Panel><T>{pages[tab][0]} за месяц</T><Amount n={data[kind]} color={kind==='income'?green:red}/><Button active label={kind==='income'?'Добавить доход':'Добавить расход'} onPress={()=>open(kind)}/></Panel>}
   {[0,3].includes(tab)&&flows}
   {[0,3,6,8].includes(tab)&&<Breakdown data={data}/>}
-  {!adding&&[0,2,5,6,7,9].includes(tab)&&<Panel>
-  <View style={line}><T size={18} b style={{flex:1}}>{tab?'Операции за месяц':'Последние операции'}</T>{!tab&&<Button label="Все ›" onPress={()=>go(7)}/>}</View>
+  {!adding&&[0,1,2,5,6,7,9].includes(tab)&&<Panel>
+  <View style={line}><T size={18} b style={{flex:1}}>{tab===1?accounts[activeCard]+' · за месяц':tab?'Операции за месяц':'Последние операции'}</T>{!tab&&<Button label="Все ›" onPress={()=>go(7)}/>}</View>
   {!list.length&&<T c={muted}>За месяц записей пока нет.</T>}
   {(tab?list:list.slice(0,5)).map(r=><View key={r.id} style={{...line,...divider,flexWrap:'wrap'}}>
     <View style={{flexGrow:1,flexBasis:120,gap:4}}><T b>{r.category}</T><T size={13} c={muted}>{r.day.slice(8)}.{pad(m)} · {accounts[r.src]}{r.kind==='transfer'?' → '+accounts[r.dst]:''}</T>
     {!!r.note&&<T c={muted}>{r.note}</T>}</View>
-    <View style={{alignItems:'flex-end'}}><T b c={r.kind==='income'?green:r.kind==='expense'?red:ink}>{r.kind==='income'?'+':r.kind==='expense'?'−':''}{money(r.amount)}</T>
+    <View style={{alignItems:'flex-end'}}><T b c={r.kind==='income'?green:r.kind==='expense'?red:ink}>{tab===1&&r.kind==='transfer'?(r.src===activeCard?'−':'+'):r.kind==='income'?'+':r.kind==='expense'?'−':''}{money(r.amount)}</T>
     {tab===7&&<Button label="Удалить" onPress={()=>remove(r)}/>}</View>
   </View>)}</Panel>}
   </Animated.View></ScrollView>
