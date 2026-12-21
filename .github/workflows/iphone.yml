@@ -37,15 +37,46 @@ jobs:
           mkdir snack
           cd snack
           npm init -y >/dev/null
-          npm install snack-sdk@latest
+          npm install snack-sdk@latest esbuild
           node - <<'JS'
           const sdk=require('snack-sdk')
           console.log(Object.keys(sdk),sdk.supportedSdkVersions)
           const files={},fs=require('fs')
-          for(const name of ['App.js','ledger.js','bank.js'])files[name]={type:'CODE',contents:fs.readFileSync('../preview/'+name,'utf8')}
+          const result=require('esbuild').buildSync({
+            entryPoints:['../preview/App.js'],write:false,bundle:true,format:'cjs',target:'es2020',
+            mainFields:['module','main'],loader:{'.js':'jsx'},minifyWhitespace:true,
+            external:['react','react-native','expo-sqlite','expo-linear-gradient','react-native-svg','react-native-safe-area-context'],
+            define:{'process.env.NODE_ENV':'"production"'}
+          })
+          const code=result.outputFiles[0].text
+          const modules=[...new Set([...code.matchAll(/require\("([^"]+)"\)/g)].map(m=>m[1]))]
+          console.log('Preview imports',modules,code.length)
+          const start=`
+          import React from 'react'
+          import {View,Text,ScrollView} from 'react-native'
+          function boot(){
+            const module={exports:{}}
+            const exports=module.exports
+            ${code}
+            return module.exports.default
+          }
+          function Wallet(){const [Screen]=React.useState(boot);return <Screen/>}
+          export default class Preview extends React.Component {
+            state={error:null}
+            static getDerivedStateFromError(error){return {error:String(error)}}
+            render(){
+              if(!this.state.error)return <Wallet/>
+              return <ScrollView style={{backgroundColor:'#f4f1ff'}} contentContainerStyle={{padding:24,paddingTop:104}}>
+                <Text style={{fontSize:22,color:'#4524af',fontWeight:'bold'}}>SALDORA · Проверка запуска</Text>
+                <Text selectable style={{fontSize:16,marginTop:24,color:'#151126'}}>{this.state.error}</Text>
+              </ScrollView>
+            }
+          }`
+          require('esbuild').transformSync(start,{loader:'jsx'})
+          files['App.js']={type:'CODE',contents:start}
           const dependencies={}
           for(const [name,version] of Object.entries(require('../preview/package.json').dependencies)){
-            if(!['expo','react','react-native'].includes(name)) dependencies[name]={version:version.replace(/^\^/,'')}
+            if(modules.includes(name)&&!['expo','react','react-native'].includes(name)) dependencies[name]={version:version.replace(/^\^/,'')}
           }
           dependencies['react-native-svg']={version:'15.12.1'}
           const snack=new sdk.Snack({name:'SALDORA',description:'SALDORA for iPhone',sdkVersion:'58.0.0',files,dependencies})
