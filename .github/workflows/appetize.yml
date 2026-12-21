@@ -1,0 +1,35 @@
+name: SALDORA to Appetize
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/appetize.yml']
+permissions:
+  actions: read
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main' && github.repository == 'grimm0123456-boop/saldora-mobile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify tested Android build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/grimm0123456-boop/saldora-mobile/actions/artifacts/17441189239/zip > build.zip
+          echo 'ca014fe07f4d8bfe60c6463c7917a370da9f94ef8ac56553f23150ce8bcae4c1  build.zip' | sha256sum -c -
+          unzip -p build.zip app-release.apk > saldora.apk
+          unzip -tq saldora.apk
+      - name: Transfer to Appetize
+        env:
+          TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::notice::Waiting for APPETIZE_API_TOKEN. Run workflow manually after configuring."
+            exit 0
+          fi
+          curl --silent --show-error --fail -H "X-API-KEY: $TOKEN" \
+            -F platform=android -F fileType=apk -F file=@saldora.apk \
+            https://api.appetize.io/v1/apps -o response.json
+          jq -e '.publicKey | strings | length > 0' response.json >/dev/null
+          echo 'SALDORA uploaded. Open the Appetize dashboard.' >> "$GITHUB_STEP_SUMMARY"
