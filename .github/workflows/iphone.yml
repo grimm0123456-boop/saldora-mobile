@@ -35,7 +35,7 @@ jobs:
       - name: Prepare Expo Go
         run: |
           mkdir preview
-          cp App.js ledger.js bank.js preview/
+          cp App.js ledger.js bank.js port.js preview/
           cd preview
           echo '{"name":"saldora","version":"1.0.0","private":true,"main":"node_modules/expo/AppEntry.js"}' > package.json
           npm install --legacy-peer-deps expo@58
@@ -45,6 +45,21 @@ jobs:
           const list=Object.keys(deps).filter(k=>k!=='expo').map(k=>k+'@'+(versions[k]||deps[k]))
           console.log(list)
           require('child_process').execFileSync('npm',['install','--legacy-peer-deps',...list],{stdio:'inherit'})
+          JS
+          node - <<'JS'
+          const assert=require('node:assert/strict'),p=require('./port'),{report}=require('./ledger')
+          const {zipSync,strToU8}=require('fflate')
+          const file=zipSync({'xl/worksheets/sheet1.xml':strToU8('<row><c r="A1"><v>01.12.2026</v></c><c r="B1"><v>-321.45</v></c><c r="C1"><v>Food</v></c></row>')})
+          const r=p.table(p.spreadsheet(file)).rows[0]
+          assert.equal(r.amount,32145)
+          assert.equal(r.kind,'expense')
+          assert.equal(p.table([['ABC','2','1,2']],true).rows[0].n,240)
+          const x=report([{...r,src:0,kind:'up'},{...r,src:0,kind:'down',amount:100}],'2026-12')
+          assert.deepEqual([x.balances[0],x.income,x.expense],[32045,0,0])
+          const data=JSON.parse(p.backup({getAllSync:()=>[]}))
+          data.entries=[{...r,src:0,id:1}]
+          assert.deepEqual(p.check(data),{})
+          assert.throws(()=>p.restore({withTransactionSync:f=>f(),getFirstSync:()=>({})},data))
           JS
           npx expo export --platform ios --no-bytecode
       - name: Generate iPhone link
@@ -82,7 +97,7 @@ jobs:
           const result=require('esbuild').buildSync({
             entryPoints:['../preview/App.js'],write:false,bundle:true,format:'cjs',target:'es2020',
             mainFields:['module','main'],loader:{'.js':'jsx'},minifyWhitespace:true,
-            external:['react','react-native','expo-sqlite','expo-linear-gradient','react-native-safe-area-context'],
+            external:['expo-document-picker','expo-sharing','expo-file-system','react','react-native','expo-sqlite','expo-linear-gradient','react-native-safe-area-context'],
             define:{'process.env.NODE_ENV':'"production"'}
           })
           const code=result.outputFiles[0].text
