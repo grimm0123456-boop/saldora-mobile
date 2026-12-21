@@ -47,6 +47,7 @@ jobs:
           for(const [name,version] of Object.entries(require('../preview/package.json').dependencies)){
             if(!['expo','react','react-native'].includes(name)) dependencies[name]={version:version.replace(/^\^/,'')}
           }
+          dependencies['react-native-svg']={version:'15.12.1'}
           const snack=new sdk.Snack({name:'SALDORA',description:'SALDORA for iPhone',sdkVersion:'58.0.0',files,dependencies})
           ;(async()=>{
             const state=await snack.getStateAsync()
