@@ -185,13 +185,20 @@ function Card({name,n,width,onPress,bank=name}){
  <View style={{flexDirection:'row'}}><View style={{width:29,height:29,borderRadius:15,backgroundColor:'#FA2338'}}/><View style={{width:29,height:29,borderRadius:15,marginLeft:-11,backgroundColor:'#FFAD15',opacity:.91}}/></View></View>
  </LinearGradient></LinearGradient></Tap>
 }
+function depositInput(value){
+ return String(value??'0').replace(/[ \u00a0\u202f]/g,'').replace(/^0+(?=\d)/,'')
+}
+function depositLabel(value){
+ const [whole,part]=depositInput(value).split(/[.,]/)
+ return whole.replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')+(part?','+part:'')
+}
 function Deposit({p,commit,balance,cancel,allowInitial,motion}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
 
- const [initial,I]=useState('0'),[date,F]=useState(p?.date||today()),[goal,G]=useState(p?.goal||'0')
+ const [initial,I]=useState('0'),[date,F]=useState(p?.date||today()),[goal,G]=useState(depositInput(p?.goal))
  let seed=0,target=0
  const optional=x=>/^0+([.,]00?)?$/.test(x)?0:parseAmount(x)
  const [editing,E]=useState(!p), [details,D]=useState(false)
- const [name,N]=useState(p?.name||''),[rate,R]=useState(p?.rate||''),[months,M]=useState(p?.months||'12'),[monthly,A]=useState(p?.monthly||'0'),[compound,C]=useState(p?.compound??true)
+ const [name,N]=useState(p?.name||''),[rate,R]=useState(p?.rate||''),[months,M]=useState(p?.months||'12'),[monthly,A]=useState(depositInput(p?.monthly)),[compound,C]=useState(p?.compound??true)
  let plan=[],error=''
  try{
  if(allowInitial)seed=optional(initial)
@@ -206,19 +213,19 @@ function Deposit({p,commit,balance,cancel,allowInitial,motion}){ const {ink,mute
  const end=plan[plan.length-1]
  return <Panel>
  <T b size={20}>{editing?'Условия депозита':name}</T>
- {editing?<>{[['Банк и название',name,N,'Kaspi Депозит'],['Номинальная ставка, % годовых',rate,R,'Например, 14,5'],['Срок прогноза, месяцев',months,M,'12'],['Пополнение в конце месяца, ₸',monthly,A,'0']].map(([label,v,set,h],i)=><View key={label} style={{gap:5}}><T b size={14}>{label}</T><TextInput style={{...field,backgroundColor:paper}} placeholder={h} placeholderTextColor={muted} value={v} onChangeText={set} maxLength={i?15:40} keyboardType={i?'decimal-pad':'default'}/></View>)}
- {allowInitial&&<><T b>Уже на депозите, ₸</T><TextInput style={field} value={initial} onChangeText={I} keyboardType="decimal-pad"/><T c={muted} size={13}>Укажите остаток до начала учёта. Для перевода с карты оставьте 0 и нажмите «Пополнить» после сохранения.</T></>}
+ {editing?<>{[['Банк и название',name,N,'Kaspi Депозит'],['Номинальная ставка, % годовых',rate,R,'Например, 14,5'],['Срок прогноза, месяцев',months,M,'12'],['Пополнение в конце месяца, ₸',monthly,v=>A(depositInput(v)),'0']].map(([label,v,set,h],i)=><View key={label} style={{gap:5}}><T b size={14}>{label}</T><TextInput style={{...field,backgroundColor:paper}} placeholder={h} placeholderTextColor={muted} value={v} onChangeText={set} maxLength={i?15:40} keyboardType={i?'decimal-pad':'default'}/></View>)}
+ {allowInitial&&<><T b>Уже на депозите, ₸</T><TextInput style={field} value={initial} onChangeText={v=>I(depositInput(v))} keyboardType="decimal-pad"/><T c={muted} size={13}>Укажите остаток до начала учёта. Для перевода с карты оставьте 0 и нажмите «Пополнить» после сохранения.</T></>}
  <T b>Дата открытия · ГГГГ-ММ-ДД</T><TextInput style={field} value={date} onChangeText={F}/>
- <T b>Цель, ₸ · 0 без цели</T><TextInput style={field} value={goal} onChangeText={G} keyboardType="decimal-pad"/>
+ <T b>Цель, ₸ · 0 без цели</T><TextInput style={field} value={goal} onChangeText={v=>G(depositInput(v))} keyboardType="decimal-pad"/>
  <View style={line}><T style={{flex:1}}>Добавлять проценты к вкладу каждый месяц</T><Switch value={compound} onValueChange={C}/></View>
  <Button active label="Сохранить условия" onPress={()=>{if(!name.trim()||error)return Alert.alert(!name.trim()?'Укажите название':error);if(commit({name:name.trim(),rate,months,monthly,compound,date,goal},seed)){I("0");N(name.trim());E(false)}}}/>
- {p&&<Button label="Отменить" onPress={()=>{N(p.name);R(p.rate);M(p.months);A(p.monthly);C(p.compound);F(p.date||today());G(p.goal||"0");I("0");E(false)}}/>}
+ {p&&<Button label="Отменить" onPress={()=>{N(p.name);R(p.rate);M(p.months);A(depositInput(p.monthly));C(p.compound);F(p.date||today());G(depositInput(p.goal));I("0");E(false)}}/>}
  {cancel&&<Button label="Отмена" onPress={cancel}/>}
  </>:<>
  <T b c={blue} size={19}>{rate}% годовых · {months} мес.</T>
  {!!p.date&&<T c={muted}>Открыт {date}</T>}
  {target>0&&<><T b>Цель {money(target)} · {Math.floor(balance/target*100)}%</T><Progress motion={motion} value={Math.min(1,balance/target)}/></>}
- <T>В конце месяца по {monthly} ₸</T>
+ <T>В конце месяца по {depositLabel(monthly)} ₸</T>
  <T>{compound?'Ежемесячная капитализация':'Выплата процентов отдельно'}</T>
  <Button label="Изменить условия" onPress={()=>E(true)}/>
  </>}
@@ -430,7 +437,7 @@ function WalletScreen(){
   <Amount n={ids.reduce((s,i)=>s+balance(i),0)} color={ink}/>
   {ids.map(i=><Tap key={i} onPress={()=>{selectDep(i);addDep(false)}} style={{...line,padding:12,borderRadius:14,backgroundColor:i===dep&&!adding?soft:'transparent'}}>
   <View style={{flex:1,gap:4}}><T b c={i===dep&&!adding?blue:ink}>{deposits[i]?.name||'Депозит'}</T>
-  <T size={12} c={muted}>{deposits[i]?deposits[i].rate+'%  ·  '+deposits[i].monthly+' ₸/мес.':'Настроить условия'}</T></View><T b>{money(balance(i))}</T></Tap>)}</Panel>}
+  <T size={12} c={muted}>{deposits[i]?deposits[i].rate+'%  ·  '+depositLabel(deposits[i].monthly)+' ₸/мес.':'Настроить условия'}</T></View><T b>{money(balance(i))}</T></Tap>)}</Panel>}
   {tab===2&&adding&&<Deposit key="new" commit={commitDeposit} balance={0} cancel={()=>addDep(false)} allowInitial motion={motion}/>}
   {(tab===0||(acct!==null&&!adding))&&hero}
   {tab===0&&<>
