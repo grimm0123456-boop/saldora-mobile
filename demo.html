@@ -1,0 +1,127 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SALDORA · Проверка Kaspi</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#e6dfff,#f5f6fe 70%);font:15px/1.45 system-ui;color:#191735;min-height:100vh}main{margin:auto;max-width:500px;padding:24px 16px}header,article,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}header{letter-spacing:2px;margin-bottom:20px}small,p{font-size:13px;color:#615e76;letter-spacing:0}section,aside{padding:20px;border-radius:24px;background:white;box-shadow:0 9px 30px #3426790d;margin:14px 0}aside{background:repeating-radial-gradient(circle at 102% -35%,transparent 0 13px,#ffffff20 14px 15px,transparent 16px 20px),linear-gradient(125deg,#25124c,#6533d2);color:white}aside small{color:#ede6ff}strong{font-size:32px;display:block;margin:6px 0 18px;letter-spacing:-1px}h2{font-size:18px;margin:0 0 10px}button,select{font:inherit;border:0;border-radius:12px;padding:11px;background:#f2efff;color:#5225c0;cursor:pointer;font-weight:600}button:hover{background:#dfd6ff}button:active{transform:scale(.97)}button.main{background:#6132cc;color:white;width:100%;margin-top:10px}button:disabled{opacity:.55}nav{display:grid;grid-template-columns:1fr 1fr;gap:8px}article{border-top:1px solid #eee;padding:14px 0;flex-wrap:wrap;animation:appear .24s ease-out}select{font-size:13px;padding:7px;max-width:100%}input{accent-color:#6132cc;width:19px;height:19px}output{display:block;margin-top:12px;color:#5035a2;font-weight:600}.income{color:#057650}.expense{color:#b92c4c}@keyframes appear{from{opacity:0;transform:translateY(4px)}}@media(prefers-reduced-motion:reduce){article{animation:none}}
+</style><main>
+<header><b>◈ SALDORA</b><small>Демо · без подключения к банку</small></header>
+<aside><div class="row"><b>Kaspi Gold</b><small>Тестовый баланс</small></div><strong id="balance"></strong><div class="row"><small>Расходы за день</small><b id="spent"></b></div></aside>
+<section><h2>Имитировать уведомление</h2><p>Выберите пример. Повторите покупку, чтобы проверить защиту от дублей.</p><nav id="actions"></nav>
+<button class="main" onclick="statement()">Сверить пример выписки</button>
+<output aria-live="polite" id="msg"></output></section>
+<section id="review" hidden></section>
+<section><div class="row"><h2>Операции</h2><button onclick="location.reload()">Сбросить</button></div><p>Измените категорию. Следующая покупка у этого продавца получит её автоматически.</p><div id="historyList"></div></section>
+<small>Учебные суммы. Данные сбрасываются при обновлении страницы. Здесь проверяется логика разбора без чтения уведомлений и файлов.</small></main>
+<script>
+const accounts = ['Карта', 'Наличные', 'Депозит', 'Брокер']
+function parseAmount(text) {
+  const value = text.trim().replace(/[ \u00a0\u202f]/g,'').replace(',', '.')
+  if (!/^\d{1,11}(\.\d{1,2})?$/.test(value)) throw Error('Введите сумму с точностью до тиына')
+  const [whole, fraction = ''] = value.split('.')
+  const amount = Number(whole)*100 + Number(fraction.padEnd(2,'0'))
+  if (!amount) throw Error('Сумма должна быть больше нуля')
+  return amount
+}
+
+
+const rules=[
+ [/magnum|small market|анвар|arbuz|супермаркет/i,'Продукты'],
+ [/onay|оңай|автобус|citybus|transcard|avtobys/i,'Автобус и метро'],
+ [/yandex[ ._-]*(go|taxi)|яндекс такси|indrive/i,'Такси'],
+ [/glovo|wolt|яндекс еда|chocofood/i,'Доставка еды'],
+ [/kfc|burger king|донер|бургер/i,'Фастфуд'],
+ [/кофе|coffee/i,'Кофе'],[/аптек|pharma/i,'Аптека'],
+ [/steam|киберклуб|компьютерный клуб|cyber club/i,'Игры'],
+ [/spotify|netflix/i,'Подписки'],[/beeline|activ|tele2/i,'Мобильная связь'],
+ [/qazaq oil|sinooil|азс/i,'Бензин']
+]
+const clean=s=>s.replace(/[\u00a0\u202f]/g,' ').replace(/[−–]/g,'-').trim()
+const merchant=r=>r.kind+'|'+r.note.toLowerCase().replace(/\s+/g,' ').trim()
+function classify(r,saved={}){
+ return saved[merchant(r)]||(r.kind==='income'?(/зарплат|заработн/i.test(r.note)?'Зарплата':'Другое'):rules.find(([pattern])=>pattern.test(r.note))?.[1]||'Другое')
+}
+function parse(text,day,saved={}){
+ const s=clean(text).split(/доступно|баланс|остаток/i)[0]
+ if(/код|парол|otp|pin|отказ|отмен|не прош|перевод|депозит|kaspi red|возврат|недостаточно|подтверд|рассроч|неуспеш|ошибк|запрос|попытка/i.test(s))return
+ const op=s.match(/покупка|оплата|платеж|платёж|пополнение|зачисление/i)
+ const amounts=[...s.matchAll(/([+-]?) *(\d[\d ]*(?:[.,]\d{1,2})?) *(?:₸|тг\.?|kzt)/ig)]
+ if(!op||amounts.length!==1)return
+ const [part,sign,value]=amounts[0]
+ const kind=/пополнение|зачисление/i.test(op[0])?'income':'expense'
+ if(sign===(kind==='expense'?'+':'-'))return
+ let amount
+ try{amount=parseAmount(value)}catch{return}
+ const note=s.replace(part,' ').replace(op[0],' ').replace(/kaspi\.kz|kaspi gold/ig,' ').replace(/^\s*[:.,-]*\s*/,'').replace(/\s+/g,' ').trim().slice(0,100)
+ const r={day,amount,kind,note:note||op[0]}
+ return {...r,category:classify(r,saved)}
+}
+function pdf(text,saved={}){
+ const rows=[];let skipped=0
+ for(const line of clean(text).split(/\r?\n/)){
+  const m=line.trim().match(/^(\d\d)\.(\d\d)\.(\d{4}|\d\d)\s+(.+)$/)
+  if(!m)continue
+  const day=m[3].padStart(4,'20')+'-'+m[2]+'-'+m[1],date=new Date(day)
+  const r=parse(m[4],day,saved)
+  if(!r||!Number.isFinite(+date)||date.toISOString().slice(0,10)!==day){skipped++;continue}
+  rows.push(r)
+ }
+ return {rows,skipped}
+}
+function reconcile(items,history,src){
+ const left=history.filter(h=>h.kind!=='opening'&&(h.src===src||h.dst===src))
+ return items.map(r=>{
+  const same=h=>h.day===r.day&&h.amount===r.amount&&(h.kind==='transfer'?(h.src===src?'expense':'income'):h.kind)===r.kind
+  let i=left.findIndex(h=>same(h)&&merchant(h)===merchant(r))
+  if(i<0)i=left.findIndex(same)
+  const match=i>=0?left.splice(i,1)[0]:null
+  return {...r,match,selected:!match}
+ })
+}
+
+const el=id=>document.getElementById(id),fmt=n=>(n/100).toLocaleString('ru-RU',{minimumFractionDigits:2})+' ₸'
+const samples=['Покупка: 120 ₸ ONAY','Покупка: 4 850 ₸ MAGNUM','Покупка: 2 900 ₸ WOLT','Пополнение: 50 000 ₸ Зарплата','Покупка: 1 300 ₸ LUNA','Код покупки: 1234']
+let historyRows=[],pendingRows=[],saved={}
+function draw(message){
+ el('msg').textContent=message
+ el('balance').textContent=fmt(historyRows.reduce((n,r)=>n+(r.kind==='income'?1:-1)*r.amount,10000000))
+ el('spent').textContent=fmt(historyRows.reduce((n,r)=>n+(r.kind==='expense'?r.amount:0),0))
+ el('historyList').innerHTML=historyRows.length?'':'<small>Пока нет операций</small>'
+ el('review').hidden=!pendingRows.length
+ el('review').innerHTML='<h2>Проверка операций</h2>'
+ function render(r,preview){
+  const a=document.createElement('article')
+  a.innerHTML='<b>'+r.note+'</b><b class="'+r.kind+'">'+(r.kind==='income'?'+':'−')+fmt(r.amount)+'</b>'
+  if(preview){
+   const box=document.createElement('input');box.type='checkbox';box.checked=r.selected;box.onchange=()=>r.selected=box.checked;box.setAttribute('aria-label','Добавить '+r.note);a.prepend(box)
+   if(r.match)a.insertAdjacentHTML('beforeend','<small>Возможно, уже есть</small>')
+  }
+  const sel=document.createElement('select');sel.setAttribute('aria-label','Категория '+r.note)
+  for(const c of new Set([r.category,...(r.kind==='income'?['Зарплата','Подарок']:['Продукты','Автобус и метро','Доставка еды','Кафе','Такси','Игры','Кофе']),'Другое']))sel.add(new Option(c,c))
+  sel.onchange=()=>{r.category=sel.value;if(preview)r.learn=true;else{saved[merchant(r)]=r.category;el('msg').textContent='Правило сохранено · '+r.note+' → '+r.category}}
+  a.append(sel);el(preview?'review':'historyList').append(a)
+ }
+ historyRows.forEach(r=>render(r,false));pendingRows.forEach(r=>render(r,true))
+ el('review').insertAdjacentHTML('beforeend','<button class="main" onclick="applyRows()">Подтвердить выбранные</button><button onclick="pendingRows=[];draw()">Отмена</button>')
+ for(const b of document.querySelectorAll('section:first-of-type button'))b.disabled=!!pendingRows.length
+}
+function applyRows(){
+ const list=pendingRows.filter(r=>r.selected)
+ for(const r of list){if(r.learn)saved[merchant(r)]=r.category;historyRows.unshift({...r,src:0,match:null})}
+ pendingRows=[];draw('Добавлено: '+list.length)
+}
+function statement(){
+ const result=pdf(samples.slice(0,4).map(s=>'05.01.26 '+s).join('\n'),saved)
+ pendingRows=reconcile(result.rows,historyRows,0)
+ draw('Совпадений: '+pendingRows.filter(r=>r.match).length+' · они сняты с выбора')
+}
+samples.forEach((s,i)=>{
+ const b=document.createElement('button');b.textContent=['Автобус','Magnum','Wolt','Зарплата','Luna · новое','Код из SMS'][i]
+ b.onclick=()=>{
+  const r=parse('Kaspi Gold\n'+s,'2026-01-05',saved)
+  if(!r)return draw('Пропущено · нет подтверждённой операции')
+  pendingRows=reconcile([r],historyRows,0)
+  if(pendingRows[0].match||r.category==='Другое')draw('Проверьте сумму и категорию')
+  else applyRows()
+ }
+ el('actions').append(b)
+})
+draw('Выберите любой пример выше')
+</script></html>
