@@ -25,3 +25,20 @@ test('Переводы между картами, на вклад и обрат�
  assert.deepEqual(r.balances,[650,0,225,0,75])
  assert.deepEqual([r.available,r.saved,r.returned,r.expense],[725,300,75,0])
 })
+
+const {forecast,relabel}=require('./ledger')
+test('Unused card only, original ledger unchanged',()=>{
+ const p={cards:['Kaspi Gold']}
+ const rows=[{...row,kind:'income'},{...row,amount:100,kind:'transfer',dst:2}]
+ const next=relabel(p,rows)
+ assert.deepEqual(next,{bank:'Kaspi Gold',cards:[]})
+ assert.deepEqual(report(rows,'2026-03'),report(rows,'2026-03',['Kaspi Gold','Cash','Deposit','Broker']))
+ for(const r of [{src:4},{dst:4}])assert.equal(relabel(p,[...rows,r]),null)
+ assert.equal(relabel(next,rows),null)
+})
+test('End of month contributions and interest',()=>{
+ const p={start:100000,rate:1200,months:2,monthly:10000,compound:true}
+ assert.deepEqual(forecast(p)[1],{total:122110,interest:2110,earned:1110})
+ assert.equal(forecast({...p,compound:false})[1].total,122100)
+ assert.throws(()=>forecast({...p,months:0}))
+})

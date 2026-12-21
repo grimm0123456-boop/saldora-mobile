@@ -33,3 +33,27 @@ function report(rows, month, names=accounts) {
   return {balances,available,income,expense,saved,returned,groups:[...categories].sort((a,b)=>b[1]-a[1])}
 }
 module.exports={accounts,parseAmount,report}
+
+// Only discard an unused trailing placeholder. Account indexes remain stable.
+function relabel(prefs,rows){
+  const cards=prefs.cards||[], last=cards.length+3
+  if((prefs.bank&&prefs.bank!=='Карта')||cards[cards.length-1]!=='Kaspi Gold'||
+    rows.some(r=>r.src===last||r.dst===last)) return null
+  return {bank:'Kaspi Gold',cards:cards.slice(0,-1)}
+}
+function forecast({start,rate,months,monthly,compound}){
+  if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(monthly)||monthly<0||
+     !Number.isInteger(months)||months<1||months>120||!Number.isInteger(rate)||rate<0||rate>10000)
+    throw Error('Проверьте суммы, срок от 1 до 120 месяцев и ставку от 0 до 100%')
+  let interest=0
+  return Array.from({length:months},(_,i)=>{
+    const base=start+i*monthly+(compound?interest:0)
+    const earned=Math.round(base*rate/120000)
+    interest+=earned
+    const total=start+(i+1)*monthly+interest
+    if(!Number.isSafeInteger(total)||!Number.isSafeInteger(base*rate))throw Error('Слишком большая сумма')
+    return {total,interest,earned}
+  })
+}
+module.exports.relabel=relabel
+module.exports.forecast=forecast

@@ -3,14 +3,39 @@ import {View,Text,ScrollView,Pressable,TextInput,Alert,Modal,KeyboardAvoidingVie
 import {SafeAreaProvider,SafeAreaView} from 'react-native-safe-area-context'
 import {openDatabaseSync} from 'expo-sqlite'
 import {LinearGradient} from 'expo-linear-gradient'
-import Svg,{Circle} from 'react-native-svg'
+import Svg,{Circle,G,Rect,Polygon,Path} from 'react-native-svg'
 import {House,Wallet,Landmark,ChartColumn,LayoutGrid,ArrowDownLeft,ArrowUpRight,ArrowRightLeft,History,ChartNoAxesCombined,Target,HandCoins,Settings,CalendarDays,NotebookPen,Gauge,Plus,ChevronRight,ChevronLeft,Wifi,Coins} from 'lucide-react-native'
-import {accounts as original,parseAmount,report} from './ledger'
+import {accounts as original,parseAmount,report,forecast,relabel} from './ledger'
 
 const ink='#21183F', blue='#6534DC', muted='#665D80', green='#007451', red='#B42C45', paper='#F4F1FF'
 const colors=['#7842ED','#E89339','#09998C','#A36ADD','#EB6688','#4D90A6']
 const kinds={expense:'Расход',income:'Доход',transfer:'Перевод',opening:'Остаток'}
-const categories={expense:['Продукты','Транспорт','Кафе','Жильё','Здоровье','Покупки','Развлечения','Кредиты','Другое'],income:['Зарплата','Подработка','Подарок','Проценты','Другое']}
+const groups={
+ 'Еда':'Продукты|Кафе|Рестораны|Доставка еды|Кофе|Столовая|Фастфуд|Сладости',
+ 'Дом':'Жильё|Аренда|Коммунальные услуги|Электричество|Вода|Отопление|Ремонт|Мебель|Бытовая химия|Бытовая техника|Домофон|Охрана',
+ 'Транспорт':'Транспорт|Такси|Автобус и метро|Бензин|Газ|Парковка|Автомойка|Ремонт авто|Запчасти|Автострахование|Аренда авто|Платные дороги',
+ 'Обязательства':'Кредиты|Ипотека|Рассрочка|Kaspi Red|Kaspi Кредит|Комиссии|Налоги|Штрафы|Страхование|Алименты',
+ 'Здоровье':'Здоровье|Аптека|Врачи|Анализы|Стоматология|Оптика|Фитнес|Бассейн|Лечение',
+ 'Личное':'Покупки|Одежда|Обувь|Аксессуары|Косметика|Парикмахерская|Уход за собой|Электроника|Сигареты|Алкоголь',
+ 'Семья':'Дети|Детский сад|Школа|Игрушки|Кружки|Помощь родителям|Питомцы|Ветеринар|Благотворительность',
+ 'Связь и учёба':'Мобильная связь|Интернет|Подписки|Приложения|Образование|Книги|Курсы|Канцелярия|Работа',
+ 'Досуг':'Развлечения|Кино|Концерты|Игры|Хобби|Подарки|Дни рождения|Праздники|Сборы с коллегами|Турбаза|Путешествия|Авиабилеты|Поезда|Отели|Другое'
+}
+function ExpensePicker({value,select,previous}){
+ const [expanded,X]=useState(false),[q,Q]=useState(''),[group,H]=useState('Быстрый выбор')
+ const all=[...new Set([...previous,...categories.expense])]
+ const matches=q.trim()?all.filter(s=>s.toLowerCase().includes(q.trim().toLowerCase())):group==='Быстрый выбор'?[...new Set([...previous,'Продукты','Кафе','Транспорт','Жильё','Здоровье','Кредиты','Покупки','Развлечения'])].slice(0,8):groups[group].split('|')
+ function pick(v){select(v);X(false);Q('')}
+ return <>
+ <Button active label={value?value+'  ·  Изменить':'Выбрать категорию'} onPress={()=>X(!expanded)}/>
+ {(expanded||!value)&&<>
+ <TextInput style={field} value={q} onChangeText={Q} placeholder="Поиск или своя категория" maxLength={45} placeholderTextColor={muted}/>
+ {!q.trim()&&<ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:6}}>{['Быстрый выбор',...Object.keys(groups)].map(k=><Button key={k} active={group===k} label={k} onPress={()=>H(k)}/>)}</ScrollView>}
+ {!!q.trim()&&!all.some(s=>s.toLowerCase()===q.trim().toLowerCase())&&<Button label={'Использовать «'+q.trim()+'»'} onPress={()=>pick(q.trim())}/>}
+ <Choices items={matches.map(s=>[s,s])} value={value} onChange={pick}/>
+ </>}</>
+}
+const categories={expense:Object.values(groups).flatMap(s=>s.split("|")),income:['Зарплата','Подработка','Подарок','Проценты','Другое']}
 const months='Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь'.split(' ')
 const pad=n=>String(n).padStart(2,'0')
 const today=()=>{const d=new Date();return [d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')}
@@ -31,7 +56,7 @@ function Choices({items,value,onChange}) {
   return <View style={{flexDirection:'row',flexWrap:'wrap',gap:7}}>{items.map(([key,name])=>
     <Button key={key} label={name} active={key===value} onPress={()=>onChange(key)}/>)}</View>
 }
-function Editor({close,save,initial,accounts,motion}) {
+function Editor({previous,close,save,initial,accounts,motion}) {
   const [kind,setKind]=useState(initial.kind)
   const [src,setSrc]=useState(initial.src),[dst,setDst]=useState(initial.dst)
   const [value,setValue]=useState(''),[note,setNote]=useState('')
@@ -43,6 +68,7 @@ function Editor({close,save,initial,accounts,motion}) {
       const amount=parseAmount(value)
       const date=new Date(day+'T12:00:00Z')
       if(!Number.isFinite(+date)||date.toISOString().slice(0,10)!==day||day>today()) throw Error('Укажите существующую дату не позднее сегодняшней')
+      if(kind==='expense'&&!category)throw Error('Выберите категорию расхода')
       save({kind,src,dst:kind==='transfer'?dst:null,amount,day,category:category||categories[kind]?.[0]||kinds[kind],note:note.trim()})
     } catch(e){setError(e.message)}
   }
@@ -57,7 +83,7 @@ function Editor({close,save,initial,accounts,motion}) {
           <T b>{kind==='transfer'?'Откуда':'Счёт'}</T>
           <Choices items={options} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/>
           {kind==='transfer'&&<><T b>Куда</T><Choices items={options.filter(([i])=>i!==src)} value={dst} onChange={setDst}/></>}
-          {categories[kind]&&<><T b>Категория</T><Choices items={categories[kind].map(a=>[a,a])} value={category||categories[kind][0]} onChange={setCategory}/></>}
+          {kind==='expense'?<ExpensePicker value={category} select={setCategory} previous={previous}/>:categories[kind]&&<><T b>Категория</T><Choices items={categories[kind].map(a=>[a,a])} value={category||categories[kind][0]} onChange={setCategory}/></>}
           <T b>Дата · ГГГГ-ММ-ДД</T><TextInput style={field} value={day} onChangeText={setDay} maxLength={10}/>
           <TextInput style={field} placeholder="Комментарий" placeholderTextColor={muted} value={note} onChangeText={setNote} maxLength={100}/>
           {!!error&&<T c={red}>{error}</T>}
@@ -75,22 +101,87 @@ const pages=[
  ['Бюджет',Gauge,'Лимит на месяц'],['Инвестиции',ChartNoAxesCombined,'Брокерский счёт и акции'],['Накопления',Target,'Цели и прогресс'],['Долги',HandCoins,'Кому и сколько'],
  ['Планы',NotebookPen,'Будущие траты'],['Регулярные платежи',CalendarDays,'Каждый месяц'],['Настройки',Settings,'Карты и анимация']]
 const banks={
- 'Карта':['#8C56FF','#4221AB'],'Kaspi Gold':['#AA5214','#712413'],'Freedom Bank':['#118A5B','#034338'],
- 'Halyk':['#00796E','#003C49'],'Forte':['#AB2265','#431455'],'БЦК':['#13745E','#052939'],'Jusan':['#D64418','#8C1946'],
+ 'Карта':['#8C56FF','#4221AB'],'Kaspi Gold':['#B49868','#F4DA99','#BD9D69'],'Freedom Bank':['#175941','#10291F','#081713'],
+ 'Halyk':['#12895C','#005641'],'Forte':['#AB2265','#431455'],'БЦК':['#13745E','#052939'],'Jusan':['#D64418','#8C1946'],
  'Наличные':['#3A5279','#17243F'],'Депозит':['#975010','#46244D'],'Брокер':['#295CD9','#182055']}
 function Panel({children,style}){return <View style={[{padding:16,borderRadius:23,backgroundColor:'white',gap:13,elevation:2,shadowColor:'#3C207D',shadowOffset:{width:0,height:4},shadowRadius:14,shadowOpacity:.08},style]}>{children}</View>}
 function Tap({children,onPress,style,label}){return <Pressable accessibilityLabel={label} accessibilityRole="button" onPress={onPress} style={({pressed})=>[style,pressed&&{opacity:.68}]}>{children}</Pressable>}
 function Icon({icon:Glyph,color=blue,bg='#EFE9FF',size=42}){return <View style={{height:size,width:size,borderRadius:size*.35,backgroundColor:bg,alignItems:'center',justifyContent:'center'}}><Glyph color={color} size={21} strokeWidth={2.2}/></View>}
 function Amount({n,color='white'}){return <Text adjustsFontSizeToFit numberOfLines={1} style={{fontSize:32,fontWeight:'800',color,letterSpacing:-.8}}>{money(n)}</Text>}
-function Card({name,n,width,onPress,bank=name}){
- const gold=bank==='Kaspi Gold',free=bank==='Freedom Bank'
- return <Tap onPress={onPress} style={{width}}>
- <LinearGradient colors={banks[bank]||banks['Карта']} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:22,padding:19,overflow:'hidden',minHeight:154,justifyContent:'space-between'}}>
- {Array.from({length:9},(_,i)=><View key={i} style={{position:'absolute',height:210,width:free?32:190,top:free?-35:gold?-55+i*8:-106+i*5,right:free?i*17-45:-96+i*8,borderRadius:free?8:gold?45:110,borderWidth:gold?2:1,borderColor:gold?'#FFDC88AA':'#FFFFFF55',backgroundColor:free?'#AFFFBD16':'transparent',transform:[{rotate:free?'32deg':'45deg'}]}}/>)}
- <View style={line}><T b c="white" size={18}>{name}</T><Wifi color="white" size={21} style={{transform:[{rotate:'90deg'}]}}/></View>
- <View><T c="#FFF" size={12}>Текущий остаток</T><Amount n={n}/></View>
- </LinearGradient></Tap>
+function Artwork({bank}){
+ const gold=bank==='Kaspi Gold', halyk=bank==='Halyk', freedom=bank==='Freedom Bank'
+ const bull='6,87 32,74 52,42 99,25 120,4 151,23 167,48 195,39 177,61 151,58 139,81 114,76 131,55 103,46 80,70 68,108 48,110 56,72 25,99 34,77'
+ return <Svg width="100%" height="100%" viewBox="0 0 330 200" preserveAspectRatio="xMidYMid slice" style={{position:'absolute'}}>
+ {gold?<G transform="translate(172 87)">
+ <Circle r="73" fill="#F6D790" stroke="#EED497"/>
+ <Path fill="#A07B43" d="M-44 36 Q-45 -12 -26 -29 Q-34 -47 -18 -54 Q-6 -55 -14 -36 Q-3 -14 8 -16 Q17 -29 21 -20 Q24 -13 19 -10 Q26 -7 36 -24 Q49 -26 37 -6 L25 6 L32 35 L17 45 L11 14 Q5 10 2 17 L1 55 L-14 54 L-16 13 Q-27 9 -26 26 L-29 52 Z"/>
+ </G>:halyk?<G>{Array.from({length:19},(_,i)=>Array.from({length:24},(_,j)=>Math.abs(i-9)+Math.abs(j-12)*.65<10&&<Circle key={i+'-'+j} cx={48+j*7} cy={12+i*7} r={1.35} fill="#99FFD1" opacity={.45}/>))}</G>:
+ freedom?<G transform="translate(114 13)" stroke="#56DF92" strokeWidth=".8">
+ <Polygon points={bull} fill="#0D543B"/>
+ <Path fill="none" d="M32 74L80 70 52 42 103 46 99 25 151 23 131 55 120 4 103 46 151 23 151 58 131 55 139 81M99 25L80 70 56 72 52 42 68 108M167 48L151 58 195 39M48 110L80 70"/>
+ </G>:bank==='Forte'?<Path fill="#FF82C8" opacity=".38" d="M90 0L320 200H180L60 0M260 0L125 200H250L330 0"/>:
+ bank==='БЦК'?<Path d="M200 -25L330 105 200 235M125 -25L255 105 125 235" strokeWidth="30" fill="none" stroke="#4FFCCC" opacity=".34"/>:
+ Array.from({length:12},(_,i)=><Circle key={i} cx={bank==='Jusan'?225:330} cy={bank==='Jusan'?93:0} r={12+i*11} fill="none" stroke="white" opacity=".25"/>)}
+ <Rect x="20" y="62" width="43" height="32" rx="6" fill={gold?'#FFF0BD':'#D9DFE5'} stroke="#787771"/>
+ <Path d="M20 72H33L36 69V62M20 83H33L36 87V94M63 72H50L47 69V62M63 83H50L47 87V94M33 72V83M50 72V83" fill="none" stroke="#968867"/>
+ </Svg>
 }
+function Card({name,n,width,onPress,bank=name}){
+ const gold=bank==='Kaspi Gold', fg=gold?'#38250D':'white'
+ return <Tap onPress={onPress} style={{width}} label={name+' '+money(n)}>
+ <LinearGradient colors={banks[bank]||banks['Карта']} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:20,overflow:'hidden',width:'100%',minHeight:178,aspectRatio:1.65,justifyContent:'space-between'}}>
+ <Artwork bank={bank}/>
+ <View style={{...line,padding:17}}><Wifi size={23} color={fg} style={{transform:[{rotate:'90deg'}]}}/>
+ <T b c={fg} size={18}>{bank==='Halyk'?'Halyk Bonus':name}</T></View>
+ <LinearGradient colors={['transparent','#140E22DC']} style={{padding:16,paddingTop:28}}>
+ <T size={12} c="white">Остаток на карте</T>
+ <View style={line}><View style={{flex:1}}><Amount n={n}/></View>
+ <View style={{flexDirection:'row'}}><View style={{width:29,height:29,borderRadius:15,backgroundColor:'#FA2338'}}/><View style={{width:29,height:29,borderRadius:15,marginLeft:-11,backgroundColor:'#FFAD15',opacity:.91}}/></View></View>
+ </LinearGradient></LinearGradient></Tap>
+}
+function Deposit({prefs,update,balance,open,motion}){
+ const p=prefs.deposit
+ const [editing,E]=useState(!p), [details,D]=useState(false)
+ const [name,N]=useState(p?.name||''),[rate,R]=useState(p?.rate||''),[months,M]=useState(p?.months||'12'),[monthly,A]=useState(p?.monthly||'0'),[compound,C]=useState(p?.compound??true)
+ let plan=[],error=''
+ try{
+ if(!/^\d{1,3}([.,]\d{1,2})?$/.test(rate))throw Error('Укажите годовую ставку, например 14,5%')
+ if(!/^\d{1,3}$/.test(months))throw Error('Укажите срок в месяцах')
+ plan=forecast({start:balance,months:Number(months),rate:Math.round(Number(rate.replace(',','.'))*100),monthly:/^0+([.,]00?)?$/.test(monthly)?0:parseAmount(monthly),compound})
+ }catch(e){error=e.message}
+ const end=plan[plan.length-1]
+ return <Panel>
+ <T b size={20}>{editing?'Условия депозита':name}</T>
+ {editing?<>{[['Банк и название',name,N,'Kaspi Депозит'],['Номинальная ставка, % годовых',rate,R,'Например, 14,5'],['Срок прогноза, месяцев',months,M,'12'],['Пополнение в конце месяца, ₸',monthly,A,'0']].map(([label,v,set,h],i)=><View key={label} style={{gap:5}}><T b size={14}>{label}</T><TextInput style={{...field,backgroundColor:paper}} placeholder={h} placeholderTextColor={muted} value={v} onChangeText={set} maxLength={i?15:40} keyboardType={i?'decimal-pad':'default'}/></View>)}
+ <View style={line}><T style={{flex:1}}>Добавлять проценты к вкладу каждый месяц</T><Switch value={compound} onValueChange={C}/></View>
+ <Button active label="Сохранить условия" onPress={()=>{if(!name.trim()||error)return Alert.alert(!name.trim()?'Укажите название':error);if(update({deposit:{name:name.trim(),rate,months,monthly,compound}}))E(false)}}/>
+ {p&&<Button label="Отменить" onPress={()=>{N(p.name);R(p.rate);M(p.months);A(p.monthly);C(p.compound);E(false)}}/>}
+ </>:<>
+ <T b c={blue} size={19}>{rate}% годовых · {months} мес.</T>
+ <T>В конце месяца по {monthly} ₸</T>
+ <T>{compound?'Ежемесячная капитализация':'Выплата процентов отдельно'}</T>
+ <Button label="Изменить условия" onPress={()=>E(true)}/>
+ </>}
+ {end?<><LinearGradient colors={['#1F1742','#5432AC']} style={{borderRadius:17,padding:15,gap:9}}>
+ <T c="white">Прогноз с процентами за {months} мес.</T><Amount n={end.total}/>
+ <Progress motion={motion} value={end.total?balance/end.total:0} color="#40C996"/>
+ <T c="white">Сейчас  {money(balance)}</T>
+ <T c="white">Пополнения  {money(end.total-balance-end.interest)}</T>
+ <T b c="#84FADA">Проценты  +{money(end.interest)}</T></LinearGradient>
+ <Button label={details?'Свернуть график':'График по месяцам'} onPress={()=>D(!details)}/>
+ {details&&<><T c={muted} size={13}>Месяц · проценты за месяц · всего с выплатами</T>{plan.map((x,i)=><View key={i} style={{...line,flexWrap:'wrap'}}><T>{i+1}</T><T c={green}>+{money(x.earned)}</T><T b>{money(x.total)}</T></View>)}</>}
+ </>:<T c={muted}>{error}</T>}
+ <T size={13} c={muted}>Расчёт от текущего остатка на выбранный срок. Ставка делится на 12. Для учёта реальных денег используйте «Пополнить» и «Записать проценты». Автоматических списаний нет.</T>
+ </Panel>
+}
+
+
+
+
+
+
+
+
 function Progress({value,motion,color=blue}){
  const a=useRef(new Animated.Value(motion?0:1)).current
  useEffect(()=>{if(!motion){a.setValue(1);return}const anim=Animated.timing(a,{toValue:1,duration:450,useNativeDriver:false});anim.start();return ()=>anim.stop()},[motion])
@@ -172,6 +263,7 @@ function WalletScreen(){
     return ()=>sub.remove()
   },[])
   const data=report(rows,month,accounts)
+ const fix=relabel(prefs,rows)
   const entries=rows.filter(r=>r.day.startsWith(month))
   function shift(n){
     const d=new Date(year,m-1+n,1)
@@ -254,6 +346,7 @@ function WalletScreen(){
   </>}
   {(tab===0||tab===1)&&<>
   <View style={line}><T b size={19}>Мои карты</T><Button label={tab?'＋ Карта':'Все счета ›'} onPress={()=>go(tab?14:1)}/></View>
+ {fix&&<Button active label="Оставить одну Kaspi Gold с историей" onPress={()=>{const patch=relabel(prefs,read());if(patch)update(patch)}}/>}
   <ScrollView horizontal showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={width*.85+12} contentContainerStyle={{gap:12}}>
   {cardIds.map(i=><Card key={i} width={cardIds.length===1?width:width*.85} name={accounts[i]} n={balance(i)} onPress={()=>tab?open('transfer',i):go(1)}/>)}</ScrollView>
   {tab===1&&<><T c={muted}>Нажмите карту для перевода. Банк можно выбрать в настройках.</T>
@@ -262,7 +355,7 @@ function WalletScreen(){
   </>}
 
   {acct!==null&&<><View style={line}><Button wide active label="Пополнить" onPress={()=>open('transfer',0,acct)}/><Button wide label="Вывести" onPress={()=>open('transfer',acct,0)}/></View>
-  {acct===2&&<Button label="Записать проценты" onPress={()=>open('income',2)}/>}</>}
+  {acct===2&&<Button label="Записать проценты" onPress={()=>open('income',2)}/>}{acct===2&&<Deposit prefs={prefs} update={update} balance={balance(2)} motion={motion}/>}</>}
   {tab===4&&<Panel>{pages.slice(5).map(([s,G,h],i)=><Tap key={s} style={{...line,paddingVertical:4}} onPress={()=>go(i+5)}><Icon icon={G} color={i===0?green:i===1?red:blue}/><View style={{flex:1,gap:3}}><T b size={16}>{s}</T><T size={13} c={muted}>{h}</T></View><ChevronRight size={19} color={blue}/></Tap>)}</Panel>}
   {tab===3&&<Panel><T b size={18}>Доходы минус расходы</T><Amount color={data.income>=data.expense?green:red} n={data.income-data.expense}/>
   {['Доходы','Расходы'].map((s,i)=><View key={s} style={{gap:8}}><View style={line}><T>{s}</T><T b c={i?red:green}>{money(i?data.expense:data.income)}</T></View>
@@ -280,7 +373,7 @@ function WalletScreen(){
    <Card width="100%" name={accounts[0]} n={balance(0)} onPress={()=>go(1)}/>
    <Choices items={Object.keys(banks).slice(0,-3).filter(b=>!(prefs.cards||[]).includes(b)).map(b=>[b,b])} value={accounts[0]} onChange={bank=>update({bank})}/></Panel>
    <Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
-   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>Alert.alert('Добавить карту?',b,[{text:'Отмена'},{text:'Добавить',onPress:()=>{if(update({cards:[...(prefs.cards||[]),b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel>
+   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>Alert.alert('Добавить отдельную карту?',b+' · Новый счёт с нулевым остатком. Для смены банка текущей карты выберите банк выше.',[{text:'Отмена'},{text:'Добавить',onPress:()=>{if(update({cards:[...(prefs.cards||[]),b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel>
   </>}
   {kind&&<Panel><T>{pages[tab][0]} за месяц</T><Amount n={data[kind]} color={kind==='income'?green:red}/><Button active label={kind==='income'?'Добавить доход':'Добавить расход'} onPress={()=>open(kind)}/></Panel>}
   {[0,3].includes(tab)&&flows}
@@ -299,7 +392,7 @@ function WalletScreen(){
   <View style={{...line,gap:0,paddingVertical:8}}>
   {pages.slice(0,5).map(([s,G],i)=>{const active=i===Math.min(tab,4);return <Tap key={s} onPress={()=>go(i)} style={{flex:1,alignItems:'center',gap:4}}><Icon size={36} icon={G} bg={active?blue:'white'} color={active?'white':muted}/><T size={11} b c={active?blue:muted}>{s}</T></Tap>})}
   </View></SafeAreaView>
-  {edit&&<Editor accounts={accounts} motion={motion} initial={edit} close={()=>setEdit(null)} save={save}/>}
+  {edit&&<Editor previous={rows.filter(r=>r.kind==='expense').map(r=>r.category)} accounts={accounts} motion={motion} initial={edit} close={()=>setEdit(null)} save={save}/>}
   </SafeAreaView>
 }
 export default function App(){return <SafeAreaProvider><WalletScreen/></SafeAreaProvider>}
