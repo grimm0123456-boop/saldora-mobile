@@ -126,7 +126,7 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
       const date=new Date(day+'T12:00:00Z')
       if(!Number.isFinite(+date)||date.toISOString().slice(0,10)!==day||day>today()) throw Error('Укажите существующую дату не позднее сегодняшней')
 
-      save({existing:initial.existing,id:initial.id,items,kind,src,dst:kind==='transfer'?dst:null,amount,day,category:items?(items.length===1?items[0].category:"Разные покупки"):category||categories[kind]?.[0]||kinds[kind],note:note.trim()})
+      save({existing:initial.existing,id:initial.id,items,kind,src,dst:kind==='transfer'?dst:initial.payout!=null&&src!==initial.payout?initial.payout:null,amount,day,category:items?(items.length===1?items[0].category:"Разные покупки"):category||categories[kind]?.[0]||kinds[kind],note:note.trim()})
     } catch(e){setError(e.message)}
   }
   return <Modal visible animationType={motion?"slide":"none"} onRequestClose={close}>
@@ -134,7 +134,7 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
       <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:14}}>
 <Rise motion={motion} key={kind}><View style={line}><T size={22} b>{kinds[kind]}</T><Button label="Закрыть" onPress={close}/></View>
-          {!initial.existing&&!parts.length&&<Choices items={Object.entries(kinds)} value={kind} onChange={k=>{setKind(k);setCategory('');setError('')}}/>}
+          {initial.payout==null&&!initial.existing&&!parts.length&&<Choices items={Object.entries(kinds)} value={kind} onChange={k=>{setKind(k);setCategory('');setError('')}}/>}
           {kind==='expense'&&<>
            {initial.existing&&<T b>Оплата: {money(initial.amount)}</T>}
            {parts.map((p,i)=><View key={i} style={line}><View style={{flex:1}}>{!!p.product&&<T raw b>{p.product}</T>}<T>{p.category}</T></View><T b>{money(p.amount)}</T><Button label="Убрать" onPress={()=>setParts(parts.filter((_,j)=>j!==i))}/></View>)}
@@ -143,11 +143,11 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
           </>}
           {kind==='opening'&&<T c={muted}>Добавит начальную сумму к балансу счёта один раз. В доходы она не входит.</T>}
 <LinearGradient colors={kind==='expense'?['#B51654','#DC4331']:kind==='income'?['#006255','#008867']:gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:20,padding:16,gap:6}}><T b c="white">{accounts[src]}{kind==='transfer'?' → '+accounts[dst]:''}</T><TextInput accessibilityLabel={tr("Сумма в тенге")} style={[{color:'white',paddingVertical:8,fontSize:32,fontWeight:'700'}]} placeholder={tr("0,00 ₸")} placeholderTextColor="#FFFFFFCA" keyboardType="decimal-pad" value={value} onChangeText={setValue}/></LinearGradient></Rise>
-{!initial.existing&&<><T b>{kind==='transfer'?'Откуда':'Счёт'}</T>
-          <Choices items={options} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/></>}
+{!initial.existing&&<><T b>{initial.payout!=null?'Куда поступили проценты':kind==='transfer'?'Откуда':'Счёт'}</T>
+          <Choices items={initial.payout!=null?options.filter(([i])=>initial.targets.includes(i)):options} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/></>}
           {kind==='transfer'&&<><T b>Куда</T><Choices items={options.filter(([i])=>i!==src)} value={dst} onChange={setDst}/></>}
           {kind==='expense'&&<TextInput style={field} value={product} onChangeText={setProduct} maxLength={90} placeholder={tr("Что купили? Например, сигареты")} placeholderTextColor={muted}/>} 
-          {kind==='expense'?<ExpensePicker value={category} select={setCategory} previous={previous}/>:categories[kind]&&<><T b>Категория</T><Choices items={categories[kind].map(a=>[a,a])} value={category||categories[kind][0]} onChange={setCategory}/></>}
+          {kind==='expense'?<ExpensePicker value={category} select={setCategory} previous={previous}/>:initial.payout!=null?<T b>Проценты</T>:categories[kind]&&<><T b>Категория</T><Choices items={categories[kind].map(a=>[a,a])} value={category||categories[kind][0]} onChange={setCategory}/></>}
           {kind==='expense'&&<><Button label="+ Ещё товар" onPress={stage}/><T size={13} c={muted}>Укажите сумму каждой позиции. Последний товар добавится при сохранении.</T></>}
           {!initial.existing&&<><T b>Дата · ГГГГ-ММ-ДД</T><TextInput style={field} value={day} onChangeText={setDay} maxLength={10}/></>}
           <TextInput style={field} placeholder={tr("Комментарий")} placeholderTextColor={muted} value={note} onChangeText={setNote} maxLength={100}/>
@@ -221,7 +221,7 @@ function Rise({motion,children}){
  },[motion])
  return <Animated.View style={{gap:12,opacity:v.interpolate({inputRange:[0,1],outputRange:[.4,1],extrapolate:'clamp'}),transform:[{translateY:v.interpolate({inputRange:[0,1],outputRange:[26,0]})},{scale:v.interpolate({inputRange:[0,1],outputRange:[.94,1]})}]}}>{children}</Animated.View>
 }
-function Deck({cardIds,activeCard,accounts,balance,width,update,motion,scroll}){
+function Deck({prefs,cardIds,activeCard,accounts,balance,width,update,motion,scroll}){
  const {blue,soft,muted}=usePalette()
  const [expanded,set]=useState(false)
  const v=useRef(new Animated.Value(0)).current,y=useRef(0)
@@ -239,13 +239,23 @@ function Deck({cardIds,activeCard,accounts,balance,width,update,motion,scroll}){
  }
  const pending=useRef(null)
  useEffect(()=>()=>clearTimeout(pending.current?.timer),[])
+ function launch(bank,setup=false){
+   const isShortcut=Platform.OS==='ios'&&bank!=='Kaspi Gold'
+   const title='SALDORA '+(bank==='Jusan'?'Alatau City Bank':bank)
+   const run=()=>Linking.openURL(isShortcut?'shortcuts://run-shortcut?name='+encodeURIComponent(title):bankSites[bank]).catch(()=>Alert.alert(tr('Не удалось открыть банк'),title))
+   if(!isShortcut||(!setup&&prefs.shortcutBanks?.[bank]))return run()
+   Alert.alert(title,tr('На iPhone откройте «Команды», нажмите «+», добавьте действие «Открыть приложение» и выберите банк. Назовите команду точно так:')+'\n\n'+title+'\n\n'+tr('Вернитесь сюда и нажмите «Команда готова».'),[
+     {text:tr('Позже'),style:'cancel'},
+     {text:tr('Команда готова'),onPress:()=>{if(update({shortcutBanks:{...prefs.shortcutBanks,[bank]:true}}))run()}}
+   ])
+ }
  function tap(i){
   clearTimeout(pending.current?.timer)
   const url=bankSites[accounts[i]]
   if(!url){pending.current=null;choose(i);return}
   if(pending.current?.id===i){
    pending.current=null
-   Linking.openURL(url).catch(()=>Alert.alert('Не удалось открыть банк',url))
+   launch(accounts[i])
    return
   }
   pending.current={id:i,timer:setTimeout(()=>{pending.current=null;choose(i)},300)}
@@ -257,7 +267,7 @@ function Deck({cardIds,activeCard,accounts,balance,width,update,motion,scroll}){
   </Tap>
   <Animated.View style={{transform:[{translateY:v.interpolate({inputRange:[0,.35,1],outputRange:[0,-6,0]})},{scale:v.interpolate({inputRange:[0,.38,1],outputRange:[1,.972,1]})}]}}>
    {card(activeCard)}
-   {bankSites[accounts[activeCard]]&&<T size={12} c={muted}>Двойное нажатие · приложение или сайт банка</T>}
+   {bankSites[accounts[activeCard]]&&(Platform.OS==='ios'&&accounts[activeCard]!=='Kaspi Gold'?<Tap onPress={()=>launch(accounts[activeCard],true)} style={{paddingVertical:10}}><T size={13} c={blue}>Двойное нажатие · настроить запуск банка</T></Tap>:<T size={12} c={muted}>Двойное нажатие · приложение или сайт банка</T>)}
    {motion&&<View pointerEvents="none" style={{position:'absolute',inset:0,overflow:'hidden',borderRadius:24}}><Animated.View style={{width:width*.42,height:'100%',transform:[{translateX:v.interpolate({inputRange:[0,1],outputRange:[-width*.6,width*1.2]})},{skewX:'-18deg'}]}}><LinearGradient colors={['#ffffff00','#ffffff39','#ffffff00']} start={{x:0,y:0}} end={{x:1,y:0}} style={{flex:1}}/></Animated.View></View>}
   </Animated.View>
   {rest.slice(0,2).map((i,j)=><Animated.View key={i} style={{opacity:v.interpolate({inputRange:[0,.2,1],outputRange:[1,0,0]}),height:v.interpolate({inputRange:[0,1],outputRange:[7,0]}),marginHorizontal:12+j*12,borderBottomLeftRadius:14,borderBottomRightRadius:14,backgroundColor:i===1?'#0A9879':(banks[accounts[i]]||banks['Карта'])[0]}}/>)}
@@ -319,13 +329,14 @@ function depositLabel(value){
  const [whole,part]=depositInput(value).split(/[.,]/)
  return whole.replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')+(part?','+part:'')
 }
-function dailyPlan({start,months,monthly,rate,compound,rows,account,date,asOf}){
+function dailyPlan({start,months,monthly,rate,compound,rows,account,date,asOf,overrides={}}){
  if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(monthly)||monthly<0||
     !Number.isInteger(months)||months<1||months>120||!Number.isInteger(rate)||rate<0||rate>10000)
    throw Error('Проверьте суммы, срок от 1 до 120 месяцев и ставку от 0 до 100%')
  const changes=new Map(), first=asOf.slice(0,7)+'-01'
  let principal=start, paid='', interest=0, opened=date
  for(const r of rows){
+   if(r.kind==='income'&&r.category==='Проценты'&&(r.src===account||r.dst===account)&&r.day>=first&&r.day<=asOf&&r.day>paid)paid=r.day
    const delta=r.src===account?(['opening','income','up'].includes(r.kind)?r.amount:-r.amount):
       r.kind==='transfer'&&r.dst===account?r.amount:0
    if(!delta)continue
@@ -333,7 +344,7 @@ function dailyPlan({start,months,monthly,rate,compound,rows,account,date,asOf}){
    if(r.day<first)continue
    principal-=delta
    changes.set(r.day,(changes.get(r.day)||0)+delta)
-   if(r.day<=asOf&&r.kind==='income'&&r.category==='Проценты'&&r.day>paid)paid=r.day
+
  }
  const [y,m]=first.split('-').map(Number)
  return Array.from({length:months},(_,i)=>{
@@ -348,12 +359,14 @@ function dailyPlan({start,months,monthly,rate,compound,rows,account,date,asOf}){
      if(day>=opened&&day>=paid)sum+=Math.max(0,principal)
      if(day===asOf)accrued=rounded()
    }
-   const earned=rounded()
+   const custom=overrides[period]||{}, cutoff=paid.startsWith(period)?paid:''
+   const top=custom.top??monthly, earned=custom.cutoff===cutoff?(custom.earned??rounded()):rounded()
+   if(![top,earned].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error('Проверьте суммы прогноза')
    interest+=earned
-   principal+=monthly+(compound?earned:0)
+   principal+=top+(compound?earned:0)
    const total=principal+(compound?0:interest)
    if(!Number.isSafeInteger(total))throw Error('Слишком большая сумма')
-   return {period,earned,interest,total,accrued,paid}
+   return {period,top,cutoff,earned,interest,total,accrued,paid}
  })
 }
 function Deposit({p,commit,balance,cancel,allowInitial,motion,rows=[],account}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
@@ -372,9 +385,29 @@ function Deposit({p,commit,balance,cancel,allowInitial,motion,rows=[],account}){
  balance+=seed
  if(!/^\d{1,3}([.,]\d{1,2})?$/.test(rate))throw Error('Укажите годовую ставку, например 14,5%')
  if(!/^\d{1,3}$/.test(months))throw Error('Укажите срок в месяцах')
- plan=dailyPlan({rows,account,date,asOf:today(),start:balance,months:Number(months),rate:Math.round(Number(rate.replace(',','.'))*100),monthly:/^0+([.,]00?)?$/.test(monthly)?0:parseAmount(monthly),compound})
+ plan=dailyPlan({overrides:p?.overrides,rows,account,date,asOf:today(),start:balance,months:Number(months),rate:Math.round(Number(rate.replace(',','.'))*100),monthly:/^0+([.,]00?)?$/.test(monthly)?0:parseAmount(monthly),compound})
  }catch(e){error=e.message}
  const end=plan[plan.length-1]
+
+ const [draft,setDraft]=useState(null)
+ const payouts=rows.filter(r=>r.kind==='income'&&r.category==='Проценты'&&(r.src===account||r.dst===account)&&r.day<=today())
+ const sumRows=list=>list.reduce((s,r)=>s+r.amount,0)
+ const thisMonth=r=>r.day.startsWith(today().slice(0,7))
+ const actual=sumRows(payouts.filter(thisMonth))
+ function changePlan(x,reset){
+   try{
+     const overrides={...p.overrides}
+     delete overrides[x.period]
+     if(!reset){
+       const item={cutoff:x.cutoff}
+       if(draft.top.trim())item.top=optional(draft.top.trim())
+       if(draft.earned.trim())item.earned=optional(draft.earned.trim())
+       if(item.top!=null||item.earned!=null)overrides[x.period]=item
+     }
+     dailyPlan({overrides,rows,account,date,asOf:today(),start:balance,months:+months,rate:Math.round(Number(rate.replace(',','.'))*100),monthly:optional(monthly),compound})
+     if(commit({...p,overrides},0))setDraft(null)
+   }catch(e){notify(e.message)}
+ }
  return <Panel>
  <T b size={20}>{editing?'Условия депозита':name}</T>
  {editing?<>{[['Банк и название',name,N,'Kaspi Депозит'],['Номинальная ставка, % годовых',rate,R,'Например, 14,5'],['Срок прогноза, месяцев',months,M,'12'],['Пополнение в конце месяца, ₸',monthly,v=>A(depositInput(v)),'0']].map(([label,v,set,h],i)=><View key={label} style={{gap:5}}><T b size={14}>{label}</T><TextInput style={{...field,backgroundColor:paper}} placeholder={tr(h)} placeholderTextColor={muted} value={v} onChangeText={set} maxLength={i?15:40} keyboardType={i?'decimal-pad':'default'}/></View>)}
@@ -382,7 +415,7 @@ function Deposit({p,commit,balance,cancel,allowInitial,motion,rows=[],account}){
  <T b>Дата открытия · ГГГГ-ММ-ДД</T><TextInput style={field} value={date} onChangeText={F}/>
  <T b>Цель, ₸ · 0 без цели</T><TextInput style={field} value={goal} onChangeText={v=>G(depositInput(v))} keyboardType="decimal-pad"/>
  <View style={line}><T style={{flex:1}}>Добавлять проценты к вкладу каждый месяц</T><Switch value={compound} onValueChange={C}/></View>
- <Button active label="Сохранить условия" onPress={()=>{if(!name.trim()||error)return notify(!name.trim()?'Укажите название':error);if(commit({name:name.trim(),rate,months,monthly,compound,date,goal},seed)){I("0");N(name.trim());E(false)}}}/>
+ <Button active label="Сохранить условия" onPress={()=>{if(!name.trim()||error)return notify(!name.trim()?'Укажите название':error);if(commit({...p,name:name.trim(),rate,months,monthly,compound,date,goal},seed)){I("0");N(name.trim());E(false)}}}/>
  {p&&<Button label="Отменить" onPress={()=>{N(p.name);R(p.rate);M(p.months);A(depositInput(p.monthly));C(p.compound);F(p.date||today());G(depositInput(p.goal));I("0");E(false)}}/>}
  {cancel&&<Button label="Отмена" onPress={cancel}/>}
  </>:<>
@@ -391,11 +424,20 @@ function Deposit({p,commit,balance,cancel,allowInitial,motion,rows=[],account}){
  {target>0&&<><T b>Цель {money(target)} · {Math.floor(balance/target*100)}%</T><Progress motion={motion} value={Math.min(1,balance/target)}/></>}
  <T>В конце месяца по {depositLabel(monthly)} ₸</T>
  <T>{compound?'Ежемесячная капитализация':'Выплата процентов отдельно'}</T>
- <Button label="Изменить условия" onPress={()=>E(true)}/>
+ <Button label="Изменить условия" onPress={()=>{setDraft(null);E(true)}}/>
  </>}
+ {p&&<View style={{backgroundColor:soft,borderRadius:16,padding:12,gap:8}}>
+ <T b>Фактически за этот месяц</T>
+ <View style={line}><T>Пополнения</T><T b>{money(sumRows(rows.filter(r=>thisMonth(r)&&r.day<=today()&&r.kind==='transfer'&&r.dst===account)))}</T></View>
+ <View style={line}><T>Выплачено процентов</T><T b c={green}>{money(actual)}</T></View>
+ <T c={muted} size={13}>Выплаты за всё время</T>
+ <T b>{money(sumRows(payouts))}</T>
+ {payouts.slice(0,3).map(r=><View key={r.id} style={line}><T size={13}>{r.day} · {r.src===account?'На депозит':'На карту'}</T><T b c={green}>+{money(r.amount)}</T></View>)}
+ <T size={13} c={muted}>Запишите выплату один раз, когда банк зачислит деньги. Прогноз не меняет баланс.</T>
+ </View>}
  {end?<><T b>Проценты за текущий месяц</T>
  <View style={line}><T>По сегодня включительно</T><T b c={green}>{money(plan[0].accrued)}</T></View>
- <View style={line}><T>Прогноз к концу месяца</T><T b>{money(plan[0].earned)}</T></View>
+ <View style={line}><T>Ожидается ещё</T><T b>{money(plan[0].earned)}</T></View>
  {!!plan[0].paid&&<T size={13} c={muted}>{tr('После выплаты считаем с')} {plan[0].paid}</T>}
  <LinearGradient colors={gradient} style={{borderRadius:17,padding:15,gap:9}}>
  <T c="white">Прогноз с процентами за {months} мес.</T><Amount n={end.total}/>
@@ -404,7 +446,20 @@ function Deposit({p,commit,balance,cancel,allowInitial,motion,rows=[],account}){
  <T c="white">Пополнения  {money(end.total-balance-end.interest)}</T>
  <T b c="#84FADA">Проценты  +{money(end.interest)}</T></LinearGradient>
  <Button label={details?'Свернуть график':'График по месяцам'} onPress={()=>D(!details)}/>
- {details&&<><T c={muted} size={13}>Месяц · проценты за месяц · всего с выплатами</T>{plan.map((x,i)=><View key={i} style={{...line,flexWrap:'wrap'}}><T>{x.period}</T><T c={green}>+{money(x.earned)}</T><T b>{money(x.total)}</T></View>)}</>}
+ {details&&plan.map(x=>{
+ const custom=p?.overrides?.[x.period],manual=custom?.top!=null||custom?.cutoff===x.cutoff&&custom?.earned!=null
+ const input=v=>v==null?'':String(v/100).replace('.',',')
+ return <View key={x.period} style={{...divider,gap:8,paddingVertical:10}}>
+ <View style={line}><T b>{x.period}</T><T b>{money(x.total)}</T></View>
+ <View style={line}><T>Ещё пополнить</T><T>{money(x.top)}</T></View>
+ <View style={line}><T>Ожидаемые проценты</T><T c={green}>+{money(x.earned)}</T></View>
+ {manual&&<T size={12} c={blue}>Ручной прогноз</T>}
+ {!editing&&(draft?.period===x.period?<><T c={muted} size={13}>Пустое поле — расчёт по условиям. Введите 0, если взноса или выплаты не будет.</T>
+ {[['top','Ещё пополнить, ₸',x.top],['earned','Ожидаемые проценты, ₸',x.earned]].map(([key,label,n])=><View key={key}><T>{label}</T><TextInput style={field} keyboardType="decimal-pad" maxLength={15} placeholder={money(n)} placeholderTextColor={muted} value={draft[key]} onChangeText={v=>setDraft({...draft,[key]:v})}/></View>)}
+ <Button active label="Сохранить прогноз" onPress={()=>changePlan(x,false)}/>
+ {manual&&<Button label="Вернуть расчёт по условиям" onPress={()=>changePlan(x,true)}/>}
+ <Button label="Отмена" onPress={()=>setDraft(null)}/></>:<Button label="Изменить прогноз" onPress={()=>setDraft({period:x.period,top:input(custom?.top),earned:input(custom?.cutoff===x.cutoff?custom.earned:null)})}/>)}
+ </View>})}
  </>:<T c={muted}>{error}</T>}
  <T size={13} c={muted}>Оценка по остатку на конец дня, 365 или 366 дней в году. Первый месяц — текущий. Плановые взносы в конце месяца. Записанные проценты закрывают дни до даты выплаты. Баланс меняют только операции.</T>
  </Panel>
@@ -896,7 +951,7 @@ function WalletScreen(){
   <View style={line}><T b size={19}>Кошелёк</T><Button label={tab?(showAdd?'Закрыть':'＋ Карта'):'Все счета ›'} onPress={()=>tab?setShowAdd(!showAdd):go(1)}/></View>
  {fix&&<Button active label="Оставить одну Kaspi Gold с историей" onPress={()=>{const patch=relabel(prefs,read());if(patch)update(patch)}}/>}
   {tab===1&&showAdd&&addCardPanel}
-  <Deck key={tab} {...{cardIds,activeCard,accounts,balance,width,update,motion,scroll}}/>
+  <Deck key={tab} {...{prefs,cardIds,activeCard,accounts,balance,width,update,motion,scroll}}/>
 
   {tab===1&&<><Button label={'Перевести со счёта «'+accounts[activeCard]+'»'} active onPress={()=>open('transfer')}/>
   <Panel>{[...ids,3].map(i=><Tap key={i} style={line} onPress={()=>i===3?go(9):(selectDep(i),go(2))}><Icon icon={[null,Coins,Landmark,ChartNoAxesCombined][i]||Landmark}/><T style={{flex:1}}>{accounts[i]}</T><T b>{money(balance(i))}</T><ChevronRight color={blue} size={16}/></Tap>)}</Panel>
@@ -904,7 +959,7 @@ function WalletScreen(){
   </>}
 
   {acct!==null&&!adding&&<><View style={line}><Button wide active label="Пополнить" onPress={()=>open('transfer',activeCard,acct)}/><Button wide label="Вывести" onPress={()=>open('transfer',acct,activeCard)}/></View>
-  {tab===2&&<><Button label="Записать проценты" onPress={()=>open('income',dep)}/><Deposit rows={rows} account={dep} key={dep} p={deposits[dep]} commit={commitDeposit} allowInitial={!deposits[dep]&&!rows.some(r=>r.src===dep||r.dst===dep)} balance={balance(dep)} motion={motion}/></>}</>}
+  {tab===2&&<><Button label="Записать проценты" onPress={()=>{lock.current=false;setEdit({kind:'income',deposit:true,src:dep,dst:1,payout:dep,targets:[dep,...cardIds.filter(i=>i!==1)]})}}/><Deposit rows={rows} account={dep} key={dep} p={deposits[dep]} commit={commitDeposit} allowInitial={!deposits[dep]&&!rows.some(r=>r.src===dep||r.dst===dep)} balance={balance(dep)} motion={motion}/></>}</>}
   {tab===4&&<Panel>{pages.slice(5).map(([s,G,h],i)=><Tap key={s} style={{...line,paddingVertical:4}} onPress={()=>go(i+5)}><Icon icon={G} color={i===0?green:i===1?red:blue}/><View style={{flex:1,gap:3}}><T b size={16}>{s}</T><T size={13} c={muted}>{h}</T></View><ChevronRight size={19} color={blue}/></Tap>)}</Panel>}
   {tab===3&&<Panel><T c={muted}>{stats.from} — {stats.to}</T><T b size={18}>Доходы минус расходы</T><Amount color={data.income>=data.expense?green:red} n={data.income-data.expense}/>
   {['Доходы','Расходы'].map((s,i)=><View key={s} style={{gap:8}}><View style={line}><T>{s}</T><T b c={i?red:green}>{money(i?data.expense:data.income)}</T></View>
@@ -957,7 +1012,7 @@ function WalletScreen(){
   {tab===6&&<><TextInput style={field} placeholder={tr("Найти товар или категорию")} placeholderTextColor={muted} value={query} onChangeText={setQuery} clearButtonMode="while-editing"/>{!!term&&<T b>По поиску: {money(hits.reduce((s,r)=>s+r.amount,0))}</T>}</>}
   {!list.length&&<T c={muted}>{term?'Ничего не найдено':'За месяц записей пока нет.'}</T>}
   {(tab?list:list.slice(0,5)).map(r=><View key={r.id} style={{...line,...divider,flexWrap:'wrap'}}>
-    <View style={{flexGrow:1,flexBasis:120,gap:4}}><T b>{r.category}</T><T size={13} c={muted}>{r.day.slice(8)}.{pad(m)} · {accounts[r.src]}{r.kind==='transfer'?' → '+accounts[r.dst]:''}</T>
+    <View style={{flexGrow:1,flexBasis:120,gap:4}}><T b>{r.category}</T><T size={13} c={muted}>{r.day.slice(8)}.{pad(m)} · {r.kind==='income'&&r.dst!=null?accounts[r.dst]+' → ':''}{accounts[r.src]}{r.kind==='transfer'?' → '+accounts[r.dst]:''}</T>
     {r.items?.map((p,i)=>(!!p.product||r.items.length>1)&&<View key={i}>{!!p.product&&<T raw b>{p.product}</T>}{r.items.length>1&&<T size={13}>{p.category} · {money(p.amount)}</T>}</View>)}
     {!!r.note&&<T raw c={muted}>{r.note}</T>}</View>
     <View style={{alignItems:'flex-end'}}><T b c={r.kind==='income'?green:r.kind==='expense'?red:ink}>{tab===1&&r.kind==='transfer'?(r.src===activeCard?'−':'+'):['income','up'].includes(r.kind)?'+':['expense','down'].includes(r.kind)?'−':''}{money(r.amount)}</T>
@@ -977,6 +1032,7 @@ export default function App(){return <SafeAreaProvider><ScreenGuard><WalletScree
 
 let kazakh=false
 const kk={
+ 'Куда поступили проценты':'Пайыз қайда түсті','Фактически за этот месяц':'Осы айдағы нақты сома','Выплачено процентов':'Төленген пайыз','Выплаты за всё время':'Барлық төлемдер','На депозит':'Депозитке','На карту':'Картаға','Ожидается ещё':'Тағы күтіледі','Ещё пополнить':'Қосымша салым','Ожидаемые проценты':'Күтілетін пайыз','Ручной прогноз':'Қолмен түзетілген болжам','Ещё пополнить, ₸':'Қосымша салым, ₸','Ожидаемые проценты, ₸':'Күтілетін пайыз, ₸','Сохранить прогноз':'Болжамды сақтау','Вернуть расчёт по условиям':'Шарт бойынша есептеуге оралу','Изменить прогноз':'Болжамды өзгерту','Пустое поле — расчёт по условиям. Введите 0, если взноса или выплаты не будет.':'Бос өріс шарт бойынша есептеледі. Салым немесе төлем болмаса, 0 енгізіңіз.','Запишите выплату один раз, когда банк зачислит деньги. Прогноз не меняет баланс.':'Банк ақша аударғанда төлемді бір рет енгізіңіз. Болжам қалдықты өзгертпейді.','Двойное нажатие · настроить запуск банка':'Екі рет басу · банк қолданбасын баптау','Позже':'Кейін','Команда готова':'Пәрмен дайын','На iPhone откройте «Команды», нажмите «+», добавьте действие «Открыть приложение» и выберите банк. Назовите команду точно так:':'iPhone-да «Команды» бөлімін ашып, «+» басыңыз. «Открыть приложение» әрекетін қосып, банкті таңдаңыз. Пәрмен атауы:','Вернитесь сюда и нажмите «Команда готова».':'Осында оралып, «Пәрмен дайын» түймесін басыңыз.',
 "Проценты за текущий месяц":"Осы айдың сыйақысы","По сегодня включительно":"Бүгінгі күнді қоса","Прогноз к концу месяца":"Ай соңына болжам","После выплаты считаем с":"Төлемнен кейінгі есептің басталуы","Оценка по остатку на конец дня, 365 или 366 дней в году. Первый месяц — текущий. Плановые взносы в конце месяца. Записанные проценты закрывают дни до даты выплаты. Баланс меняют только операции.":"Күн соңындағы қалдық бойынша есеп, жылына 365 немесе 366 күн. Алғашқы ай — осы ай. Жоспарлы жарна ай соңында қосылады. Жазылған сыйақы төлем күніне дейінгі күндерді қамтиды. Балансты тек операциялар өзгертеді.","Не удалось открыть экран":"Экранды ашу мүмкін болмады","На главную":"Басты бетке",
 "Изменить товары можно в разделе «Расходы»":"Тауарларды «Шығындар» бөлімінде өзгертуге болады","Режим ·":"Режим ·","Открыт":"Ашылған күні","В конце месяца по":"Ай соңында","Сейчас":"Қазір","Пополнения":"Толықтырулар","Проценты  +":"Сыйақы  +","Накоплено":"Жиналды","Каждый месяц, день":"Ай сайынғы күн","Возможно, уже есть ·":"Бұрын жазылған болуы мүмкін ·","На проверке ·":"Тексерілуде ·","Пропущено строк с датой:":"Күні бар өткізіп жіберілген жолдар саны:","Сравнение с":"Салыстыру кезеңі",
   "Оформление": "Безендіру",
