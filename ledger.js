@@ -15,9 +15,9 @@ function report(rows, month, names=accounts, deposits=[2]) {
   let income=0, expense=0, saved=0, returned=0
   for (const {kind, amount, src, dst, category, day} of rows) {
     if (!Number.isSafeInteger(amount) || amount<=0 || !names[src] ||
-      !['income','expense','transfer','opening'].includes(kind) ||
+      !['income','expense','transfer','opening','up','down'].includes(kind) ||
       (kind==='transfer' && (!names[dst] || dst===src))) throw Error('Проверьте счета и сумму')
-    balances[src] += ['income','opening'].includes(kind) ? amount : -amount
+    balances[src] += ['income','opening','up'].includes(kind) ? amount : -amount
     if (kind==='transfer') balances[dst]+=amount
     if (!day.startsWith(month)) continue
     if (kind==='income') income+=amount
