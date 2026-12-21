@@ -475,7 +475,7 @@ function Bank({visible,db,read,setRows,accounts,ids}){
   finally{wait(false)}
  }
  const queue=db.getAllSync('SELECT * FROM bank_review WHERE src=?',src)
- const recent=db.getAllSync('SELECT e.* FROM entries e JOIN bank_log l ON l.id=e.id WHERE e.src=? AND l.name IS NOT NULL ORDER BY e.id DESC LIMIT 10',src)
+ const recent=db.getAllSync('SELECT e.*,EXISTS(SELECT 1 FROM receipts WHERE entry=e.id) AS splitReceipt FROM entries e JOIN bank_log l ON l.id=e.id WHERE e.src=? AND l.name IS NOT NULL ORDER BY e.id DESC LIMIT 10',src)
  function commit(){
   if(accounts[preview.src]!=='Kaspi Gold'||src!==preview.src)return warn('Проверьте выбранную карту')
   const fresh=bankTools.reconcile(preview.list,read(),src)
@@ -506,8 +506,8 @@ function Bank({visible,db,read,setRows,accounts,ids}){
    <T b c={r.kind==='income'?green:red}>{money(r.amount)}</T>
    {!!preview&&<Switch value={r.selected} onValueChange={selected=>patch({selected})}/>}</View>
    {!!r.match&&<T c={red}>Возможно, уже есть · {r.match.note||r.match.category}</T>}
-   <Button label={r.category+' · изменить'} onPress={()=>change(edit===i?null:i)}/>
-   {edit===i&&<><T c={muted}>Запомним выбор для этого описания.</T>
+   {r.splitReceipt?<T c={muted}>Изменить товары можно в разделе «Расходы»</T>:<Button label={r.category+' · изменить'} onPress={()=>change(edit===i?null:i)}/>}
+   {!r.splitReceipt&&edit===i&&<><T c={muted}>Запомним выбор для этого описания.</T>
     {r.kind==='expense'?<ExpensePicker previous={[]} value={r.category} select={select}/>:<Choices items={categories.income.map(k=>[k,k])} value={r.category} onChange={select}/>}</>}
   </View>
  }
@@ -776,6 +776,7 @@ export default function App(){return <SafeAreaProvider><WalletScreen/></SafeArea
 
 let kazakh=false
 const kk={
+"Изменить товары можно в разделе «Расходы»":"Тауарларды «Шығындар» бөлімінде өзгертуге болады","Режим ·":"Режим ·","Открыт":"Ашылған күні","В конце месяца по":"Ай соңында","Сейчас":"Қазір","Пополнения":"Толықтырулар","Проценты  +":"Сыйақы  +","Накоплено":"Жиналды","Каждый месяц, день":"Ай сайынғы күн","Возможно, уже есть ·":"Бұрын жазылған болуы мүмкін ·","На проверке ·":"Тексерілуде ·","Пропущено строк с датой:":"Күні бар өткізіп жіберілген жолдар саны:","Сравнение с":"Салыстыру кезеңі",
   "Оформление": "Безендіру",
   "Светлый": "Жарық",
   "Тёмный": "Қараңғы",
