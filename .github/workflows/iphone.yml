@@ -31,6 +31,19 @@ jobs:
           a.equal(plan({...opts,rows:[...opts.rows,transfer('20',2,0)],start:1000000,asOf:'2026-12-31'})[0].earned,13479)
           a.equal(plan({...opts,rows:[],date:'2024-02-29',asOf:'2024-02-29',rate:3660})[0].earned,2000)
           a.equal(plan({...opts,rows:[{kind:'income',category:'Проценты',src:2,day:opts.asOf,amount:500}]})[0].accrued,658)
+          const overrides={'2026-12':{top:50000,earned:1500,cutoff:''},'2027-01':{top:0,earned:0,cutoff:''}}
+          const edited=plan({...opts,monthly:1000,overrides})
+          a.equal(edited[0].total,2051500)
+          a.equal(edited[1].total,2051500)
+          const payment={kind:'income',category:'Проценты',src:0,dst:2,day:opts.asOf,amount:500}
+          const {report}=require('./ledger.js')
+          a.deepEqual(report([payment],'2026-12').balances,[500,0,0,0])
+          a.deepEqual(report([{...payment,src:2,dst:null}],'2026-12').balances,[0,0,500,0])
+          const after=plan({...opts,overrides,rows:[payment]})[0]
+          a.equal(after.accrued,658)
+          a.notEqual(after.earned,1500)
+          a.equal(after.total,2050000+after.earned)
+          a.equal(plan({...opts,rows:[{...payment,dst:3}]})[0].paid,'')
           JS
       - name: Prepare Expo Go
         run: |
