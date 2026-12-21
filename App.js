@@ -133,7 +133,7 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
     <SafeAreaView style={{flex:1,backgroundColor:paper}}>
       <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:14}}>
-<Rise motion={motion} key={kind}>          <View style={line}><T size={22} b>{kinds[kind]}</T><Button label="Закрыть" onPress={close}/></View>
+<Rise motion={motion} key={kind}><View style={line}><T size={22} b>{kinds[kind]}</T><Button label="Закрыть" onPress={close}/></View>
           {!initial.existing&&!parts.length&&<Choices items={Object.entries(kinds)} value={kind} onChange={k=>{setKind(k);setCategory('');setError('')}}/>}
           {kind==='expense'&&<>
            {initial.existing&&<T b>Оплата: {money(initial.amount)}</T>}
@@ -142,14 +142,14 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
            <T b>Цена товара или сумма покупки</T>
           </>}
           {kind==='opening'&&<T c={muted}>Добавит начальную сумму к балансу счёта один раз. В доходы она не входит.</T>}
-<LinearGradient colors={kind==='expense'?['#B51654','#DC4331']:kind==='income'?['#006255','#008867']:gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:20,padding:16,gap:6}}><T b c="white">{accounts[src]}{kind==='transfer'?' → '+accounts[dst]:''}</T>          <TextInput accessibilityLabel={tr("Сумма в тенге")} style={[{color:'white',paddingVertical:8,fontSize:32,fontWeight:'700'}]} placeholder={tr("0,00 ₸")} placeholderTextColor="#FFFFFFCA" keyboardType="decimal-pad" value={value} onChangeText={setValue}/></LinearGradient></Rise>
-{!initial.existing&&<>          <T b>{kind==='transfer'?'Откуда':'Счёт'}</T>
+<LinearGradient colors={kind==='expense'?['#B51654','#DC4331']:kind==='income'?['#006255','#008867']:gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{borderRadius:20,padding:16,gap:6}}><T b c="white">{accounts[src]}{kind==='transfer'?' → '+accounts[dst]:''}</T><TextInput accessibilityLabel={tr("Сумма в тенге")} style={[{color:'white',paddingVertical:8,fontSize:32,fontWeight:'700'}]} placeholder={tr("0,00 ₸")} placeholderTextColor="#FFFFFFCA" keyboardType="decimal-pad" value={value} onChangeText={setValue}/></LinearGradient></Rise>
+{!initial.existing&&<><T b>{kind==='transfer'?'Откуда':'Счёт'}</T>
           <Choices items={options} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/></>}
           {kind==='transfer'&&<><T b>Куда</T><Choices items={options.filter(([i])=>i!==src)} value={dst} onChange={setDst}/></>}
           {kind==='expense'&&<TextInput style={field} value={product} onChangeText={setProduct} maxLength={90} placeholder={tr("Что купили? Например, сигареты")} placeholderTextColor={muted}/>} 
           {kind==='expense'?<ExpensePicker value={category} select={setCategory} previous={previous}/>:categories[kind]&&<><T b>Категория</T><Choices items={categories[kind].map(a=>[a,a])} value={category||categories[kind][0]} onChange={setCategory}/></>}
           {kind==='expense'&&<><Button label="+ Ещё товар" onPress={stage}/><T size={13} c={muted}>Укажите сумму каждой позиции. Последний товар добавится при сохранении.</T></>}
-          {!initial.existing&&<>          <T b>Дата · ГГГГ-ММ-ДД</T><TextInput style={field} value={day} onChangeText={setDay} maxLength={10}/></>}
+          {!initial.existing&&<><T b>Дата · ГГГГ-ММ-ДД</T><TextInput style={field} value={day} onChangeText={setDay} maxLength={10}/></>}
           <TextInput style={field} placeholder={tr("Комментарий")} placeholderTextColor={muted} value={note} onChangeText={setNote} maxLength={100}/>
           {!!error&&<T c={red}>{error}</T>}
           <Button label="Сохранить" active onPress={submit}/>
@@ -305,7 +305,44 @@ function depositLabel(value){
  const [whole,part]=depositInput(value).split(/[.,]/)
  return whole.replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')+(part?','+part:'')
 }
-function Deposit({p,commit,balance,cancel,allowInitial,motion}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
+function dailyPlan({start,months,monthly,rate,compound,rows,account,date,asOf}){
+ if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(monthly)||monthly<0||
+    !Number.isInteger(months)||months<1||months>120||!Number.isInteger(rate)||rate<0||rate>10000)
+   throw Error('Проверьте суммы, срок от 1 до 120 месяцев и ставку от 0 до 100%')
+ const changes=new Map(), first=asOf.slice(0,7)+'-01'
+ let principal=start, paid='', interest=0, opened=date
+ for(const r of rows){
+   const delta=r.src===account?(['opening','income'].includes(r.kind)?r.amount:-r.amount):
+      r.kind==='transfer'&&r.dst===account?r.amount:0
+   if(!delta)continue
+   if(r.day<opened)opened=r.day
+   if(r.day<first)continue
+   principal-=delta
+   changes.set(r.day,(changes.get(r.day)||0)+delta)
+   if(r.day<=asOf&&r.kind==='income'&&r.category==='Проценты'&&r.day>paid)paid=r.day
+ }
+ const [y,m]=first.split('-').map(Number)
+ return Array.from({length:months},(_,i)=>{
+   const last=new Date(Date.UTC(y,m+i,0)), year=last.getUTCFullYear()
+   const period=last.toISOString().slice(0,7)
+   const days=new Date(Date.UTC(year,1,29)).getUTCMonth()===1?366:365
+   let sum=0,accrued=0
+   const rounded=()=>Math.round(sum*rate/(days*10000))
+   for(let d=1;d<=last.getUTCDate();d++){
+     const day=period+'-'+String(d).padStart(2,'0')
+     principal+=changes.get(day)||0
+     if(day>=opened&&day>=paid)sum+=Math.max(0,principal)
+     if(day===asOf)accrued=rounded()
+   }
+   const earned=rounded()
+   interest+=earned
+   principal+=monthly+(compound?earned:0)
+   const total=principal+(compound?0:interest)
+   if(!Number.isSafeInteger(total))throw Error('Слишком большая сумма')
+   return {period,earned,interest,total,accrued,paid}
+ })
+}
+function Deposit({p,commit,balance,cancel,allowInitial,motion,rows=[],account}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
 
  const [initial,I]=useState('0'),[date,F]=useState(p?.date||today()),[goal,G]=useState(depositInput(p?.goal))
  let seed=0,target=0
@@ -321,7 +358,7 @@ function Deposit({p,commit,balance,cancel,allowInitial,motion}){ const {ink,mute
  balance+=seed
  if(!/^\d{1,3}([.,]\d{1,2})?$/.test(rate))throw Error('Укажите годовую ставку, например 14,5%')
  if(!/^\d{1,3}$/.test(months))throw Error('Укажите срок в месяцах')
- plan=forecast({start:balance,months:Number(months),rate:Math.round(Number(rate.replace(',','.'))*100),monthly:/^0+([.,]00?)?$/.test(monthly)?0:parseAmount(monthly),compound})
+ plan=dailyPlan({rows,account,date,asOf:today(),start:balance,months:Number(months),rate:Math.round(Number(rate.replace(',','.'))*100),monthly:/^0+([.,]00?)?$/.test(monthly)?0:parseAmount(monthly),compound})
  }catch(e){error=e.message}
  const end=plan[plan.length-1]
  return <Panel>
@@ -342,16 +379,20 @@ function Deposit({p,commit,balance,cancel,allowInitial,motion}){ const {ink,mute
  <T>{compound?'Ежемесячная капитализация':'Выплата процентов отдельно'}</T>
  <Button label="Изменить условия" onPress={()=>E(true)}/>
  </>}
- {end?<><LinearGradient colors={gradient} style={{borderRadius:17,padding:15,gap:9}}>
+ {end?<><T b>Проценты за текущий месяц</T>
+ <View style={line}><T>По сегодня включительно</T><T b c={green}>{money(plan[0].accrued)}</T></View>
+ <View style={line}><T>Прогноз к концу месяца</T><T b>{money(plan[0].earned)}</T></View>
+ {!!plan[0].paid&&<T size={13} c={muted}>{tr('После выплаты считаем с')} {plan[0].paid}</T>}
+ <LinearGradient colors={gradient} style={{borderRadius:17,padding:15,gap:9}}>
  <T c="white">Прогноз с процентами за {months} мес.</T><Amount n={end.total}/>
  <Progress motion={motion} value={end.total?balance/end.total:0} color="#40C996"/>
  <T c="white">Сейчас  {money(balance)}</T>
  <T c="white">Пополнения  {money(end.total-balance-end.interest)}</T>
  <T b c="#84FADA">Проценты  +{money(end.interest)}</T></LinearGradient>
  <Button label={details?'Свернуть график':'График по месяцам'} onPress={()=>D(!details)}/>
- {details&&<><T c={muted} size={13}>Месяц · проценты за месяц · всего с выплатами</T>{plan.map((x,i)=><View key={i} style={{...line,flexWrap:'wrap'}}><T>{i+1}</T><T c={green}>+{money(x.earned)}</T><T b>{money(x.total)}</T></View>)}</>}
+ {details&&<><T c={muted} size={13}>Месяц · проценты за месяц · всего с выплатами</T>{plan.map((x,i)=><View key={i} style={{...line,flexWrap:'wrap'}}><T>{x.period}</T><T c={green}>+{money(x.earned)}</T><T b>{money(x.total)}</T></View>)}</>}
  </>:<T c={muted}>{error}</T>}
- <T size={13} c={muted}>Расчёт от текущего остатка на выбранный срок. Ставка делится на 12. Для учёта реальных денег используйте «Пополнить» и «Записать проценты». Автоматических списаний нет.</T>
+ <T size={13} c={muted}>Оценка по остатку на конец дня, 365 или 366 дней в году. Первый месяц — текущий. Плановые взносы в конце месяца. Записанные проценты закрывают дни до даты выплаты. Баланс меняют только операции.</T>
  </Panel>
 }
 
@@ -541,6 +582,18 @@ function Bank({visible,db,read,setRows,accounts,ids}){
  </>}
  </Panel>
 }
+class ScreenGuard extends React.Component {
+ state={error:null}
+ static getDerivedStateFromError(error){return {error}}
+ render(){
+  if(!this.state.error)return this.props.children
+  return <SafeAreaView style={{flex:1,padding:24,justifyContent:'center',gap:16,backgroundColor:'white'}}>
+   <Text style={{fontSize:21,color:'#172046'}}>{tr('Не удалось открыть экран')}</Text>
+   <Text selectable style={{color:'#663344'}}>{String(this.state.error.message).slice(0,180)}</Text>
+   <Pressable onPress={()=>this.setState({error:null})}><Text style={{color:'#3040BD',padding:16}}>{tr('На главную')}</Text></Pressable>
+  </SafeAreaView>
+ }
+}
 function WalletScreen(){
   const [db]=useState(()=>{
     const conn=openDatabaseSync('wallet.db')
@@ -655,7 +708,7 @@ function WalletScreen(){
   const hits=term?detailed.filter(r=>r.day.startsWith(month)&&r.kind==='expense'&&[r.product,r.category,tr(r.category),r.note].some(s=>s?.toLowerCase().includes(term))):[]
   const hitIds=new Set(hits.map(r=>r.id))
   const list=entries.filter(r=>tab===1?r.src===activeCard||r.dst===activeCard:acct!==null?r.src===acct||r.dst===acct:!kind||r.kind===kind).filter(r=>!term||hitIds.has(r.id))
-  const addCardPanel=<>   <Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
+  const addCardPanel=<><Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
    {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>notify('Добавить отдельную карту?',b+' · Новый счёт с нулевым остатком. Для смены банка текущей карты откройте настройки.',[{text:'Отмена'},{text:'Добавить',onPress:()=>{if(update({activeCard:accounts.length,[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel></>
   const hero=<LinearGradient colors={gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{padding:20,borderRadius:radius,overflow:'hidden',gap:7}}>
     {Array.from({length:10},(_,i)=><View key={i} pointerEvents="none" style={{position:'absolute',right:-145+i*10,top:-128+i*5,width:226,height:226,borderRadius:113,borderWidth:1.3,borderColor:'#D7C5FF58'}}/>)}
@@ -705,7 +758,7 @@ function WalletScreen(){
   </>}
 
   {acct!==null&&!adding&&<><View style={line}><Button wide active label="Пополнить" onPress={()=>open('transfer',activeCard,acct)}/><Button wide label="Вывести" onPress={()=>open('transfer',acct,activeCard)}/></View>
-  {tab===2&&<><Button label="Записать проценты" onPress={()=>open('income',dep)}/><Deposit key={dep} p={deposits[dep]} commit={commitDeposit} allowInitial={!deposits[dep]&&!rows.some(r=>r.src===dep||r.dst===dep)} balance={balance(dep)} motion={motion}/></>}</>}
+  {tab===2&&<><Button label="Записать проценты" onPress={()=>open('income',dep)}/><Deposit rows={rows} account={dep} key={dep} p={deposits[dep]} commit={commitDeposit} allowInitial={!deposits[dep]&&!rows.some(r=>r.src===dep||r.dst===dep)} balance={balance(dep)} motion={motion}/></>}</>}
   {tab===4&&<Panel>{pages.slice(5).map(([s,G,h],i)=><Tap key={s} style={{...line,paddingVertical:4}} onPress={()=>go(i+5)}><Icon icon={G} color={i===0?green:i===1?red:blue}/><View style={{flex:1,gap:3}}><T b size={16}>{s}</T><T size={13} c={muted}>{h}</T></View><ChevronRight size={19} color={blue}/></Tap>)}</Panel>}
   {tab===3&&<Panel><T c={muted}>{stats.from} — {stats.to}</T><T b size={18}>Доходы минус расходы</T><Amount color={data.income>=data.expense?green:red} n={data.income-data.expense}/>
   {['Доходы','Расходы'].map((s,i)=><View key={s} style={{gap:8}}><View style={line}><T>{s}</T><T b c={i?red:green}>{money(i?data.expense:data.income)}</T></View>
@@ -772,10 +825,11 @@ function WalletScreen(){
   {edit&&<Editor previous={detailed.filter(r=>r.kind==='expense').map(r=>r.category)} accounts={accounts} motion={motion} initial={edit} close={()=>setEdit(null)} save={save}/>}
   </SafeAreaView></Palette.Provider>
 }
-export default function App(){return <SafeAreaProvider><WalletScreen/></SafeAreaProvider>}
+export default function App(){return <SafeAreaProvider><ScreenGuard><WalletScreen/></ScreenGuard></SafeAreaProvider>}
 
 let kazakh=false
 const kk={
+"Проценты за текущий месяц":"Осы айдың сыйақысы","По сегодня включительно":"Бүгінгі күнді қоса","Прогноз к концу месяца":"Ай соңына болжам","После выплаты считаем с":"Төлемнен кейінгі есептің басталуы","Оценка по остатку на конец дня, 365 или 366 дней в году. Первый месяц — текущий. Плановые взносы в конце месяца. Записанные проценты закрывают дни до даты выплаты. Баланс меняют только операции.":"Күн соңындағы қалдық бойынша есеп, жылына 365 немесе 366 күн. Алғашқы ай — осы ай. Жоспарлы жарна ай соңында қосылады. Жазылған сыйақы төлем күніне дейінгі күндерді қамтиды. Балансты тек операциялар өзгертеді.","Не удалось открыть экран":"Экранды ашу мүмкін болмады","На главную":"Басты бетке",
 "Изменить товары можно в разделе «Расходы»":"Тауарларды «Шығындар» бөлімінде өзгертуге болады","Режим ·":"Режим ·","Открыт":"Ашылған күні","В конце месяца по":"Ай соңында","Сейчас":"Қазір","Пополнения":"Толықтырулар","Проценты  +":"Сыйақы  +","Накоплено":"Жиналды","Каждый месяц, день":"Ай сайынғы күн","Возможно, уже есть ·":"Бұрын жазылған болуы мүмкін ·","На проверке ·":"Тексерілуде ·","Пропущено строк с датой:":"Күні бар өткізіп жіберілген жолдар саны:","Сравнение с":"Салыстыру кезеңі",
   "Оформление": "Безендіру",
   "Светлый": "Жарық",
