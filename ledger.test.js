@@ -42,3 +42,10 @@ test('End of month contributions and interest',()=>{
  assert.equal(forecast({...p,compound:false})[1].total,122100)
  assert.throws(()=>forecast({...p,months:0}))
 })
+
+test('Keep other banks and guard every used account index',()=>{
+ const p={cards:['Kaspi Gold','Freedom Bank','Halyk']}
+ assert.deepEqual(relabel(p,[{src:0,dst:2}]),{bank:'Kaspi Gold',cards:['Freedom Bank','Halyk']})
+ assert.equal(relabel(p,[{src:0,dst:6}]),null)
+ assert.equal(relabel({cards:['Halyk']},[]),null)
+})

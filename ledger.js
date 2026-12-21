@@ -34,12 +34,12 @@ function report(rows, month, names=accounts) {
 }
 module.exports={accounts,parseAmount,report}
 
-// Only discard an unused trailing placeholder. Account indexes remain stable.
+// Only discard a placeholder when no ledger row depends on the affected indexes.
 function relabel(prefs,rows){
-  const cards=prefs.cards||[], last=cards.length+3
-  if((prefs.bank&&prefs.bank!=='Карта')||cards[cards.length-1]!=='Kaspi Gold'||
-    rows.some(r=>r.src===last||r.dst===last)) return null
-  return {bank:'Kaspi Gold',cards:cards.slice(0,-1)}
+  const cards=prefs.cards||[], slot=cards.indexOf('Kaspi Gold')+4
+  if((prefs.bank&&prefs.bank!=='Карта')||slot<4||
+    rows.some(r=>r.src>=slot||r.dst>=slot)) return null
+  return {bank:'Kaspi Gold',cards:cards.filter((_,i)=>i+4!==slot)}
 }
 function forecast({start,rate,months,monthly,compound}){
   if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(monthly)||monthly<0||
