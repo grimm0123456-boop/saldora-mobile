@@ -37,15 +37,37 @@ jobs:
           mkdir snack
           cd snack
           npm init -y >/dev/null
-          npm install snack-sdk@latest esbuild
+          npm install snack-sdk@latest esbuild @resvg/resvg-js react@19 react-dom@19 lucide-react
           node - <<'JS'
           const sdk=require('snack-sdk')
           console.log(Object.keys(sdk),sdk.supportedSdkVersions)
           const files={},fs=require('fs')
+          // Rasterize static art in CI to avoid Snack loading a second RN runtime via SVG.
+          const React=require('react'),{renderToStaticMarkup}=require('react-dom/server')
+          const {Resvg}=require('@resvg/resvg-js'),lucide=require('lucide-react')
+          function png(markup,width){
+            return 'data:image/png;base64,'+new Resvg(markup,{fitTo:{mode:'width',value:width}}).render().asPng().toString('base64')
+          }
+          const file='../preview/App.js'
+          let app=fs.readFileSync(file,'utf8')
+          const artwork=app.slice(app.indexOf('function Artwork('),app.indexOf('function Card('))
+          const source=artwork.replace(/<Svg [^>]+>/,'<svg xmlns="http://www.w3.org/2000/svg" width="330" height="200" viewBox="0 0 330 200">').replace(/<(\/?)(Svg|G|Circle|Rect|Polygon|Path)\b/g,m=>m.toLowerCase())
+          const Art=new Function('React',require('esbuild').transformSync(source,{loader:'jsx'}).code+'\nreturn Artwork')(React)
+          const images={}
+          for(const bank of ['Kaspi Gold','Halyk','Freedom Bank','БЦК','Forte','Jusan','other']) images[bank]=png(renderToStaticMarkup(React.createElement(Art,{bank})),660)
+          app=app.replace(artwork,()=> 'const artworkImages='+JSON.stringify(images)+'\nfunction Artwork({bank}){return <Image source={{uri:artworkImages[bank]||artworkImages.other}} resizeMode="cover" style={{position:"absolute",width:"100%",height:"100%"}}/>}\n')
+          app=app.replace(/^import Svg,.*$/m,"import {Image} from 'react-native'")
+          app=app.replace(/^import \{([^}]+)\} from 'lucide-react-native'/m,(_,names)=>names.split(',').map(name=>{
+            const uri=png(renderToStaticMarkup(React.createElement(lucide[name],{color:'black',strokeWidth:2.2})),84)
+            return 'function '+name+'({color,size=22,style}){return <Image source={{uri:"'+uri+'"}} style={[{width:size,height:size,tintColor:color},style]}/>}'
+          }).join('\n'))
+          app=app.replace(/<Svg width=\{162\}[\s\S]*?<\/Svg>/,'<View style={{width:162,height:162}}>{data.groups.map(([k,v],i)=>{const first=Math.round(offset*180/data.expense);offset+=v;const end=Math.round(offset*180/data.expense);return Array.from({length:end-first},(_,j)=><View key={i+"-"+j} style={{position:"absolute",left:79.5,top:7.5,width:3,height:147,transform:[{rotate:((first+j)*2+1)+"deg"}]}}><View style={{height:19,backgroundColor:colors[i%colors.length]}}/></View>)})}</View>')
+          if(/react-native-svg|lucide-react-native|<Svg/.test(app))throw Error('SVG replacement incomplete')
+          fs.writeFileSync(file,app)
           const result=require('esbuild').buildSync({
             entryPoints:['../preview/App.js'],write:false,bundle:true,format:'cjs',target:'es2020',
             mainFields:['module','main'],loader:{'.js':'jsx'},minifyWhitespace:true,
-            external:['react','react-native','expo-sqlite','expo-linear-gradient','react-native-svg','react-native-safe-area-context'],
+            external:['react','react-native','expo-sqlite','expo-linear-gradient','react-native-safe-area-context'],
             define:{'process.env.NODE_ENV':'"production"'}
           })
           const code=result.outputFiles[0].text
@@ -78,7 +100,7 @@ jobs:
           for(const [name,version] of Object.entries(require('../preview/package.json').dependencies)){
             if(modules.includes(name)&&!['expo','react','react-native'].includes(name)) dependencies[name]={version:version.replace(/^\^/,'')}
           }
-          dependencies['react-native-svg']={version:'15.12.1'}
+          if(modules.includes('react-native-svg'))throw Error('Unexpected SVG dependency')
           const snack=new sdk.Snack({name:'SALDORA',description:'SALDORA for iPhone',sdkVersion:'58.0.0',files,dependencies})
           ;(async()=>{
             const state=await snack.getStateAsync()
