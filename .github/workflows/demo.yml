@@ -1,0 +1,42 @@
+name: SALDORA browser demo
+on:
+  push:
+    paths: ['demo.html', '.github/workflows/demo.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check demo in cloud Chrome
+        run: |
+          cat >> demo.html <<'EOF'
+          <script>
+          const clickSample=i=>el('actions').children[i].click()
+          clickSample(0)
+          if(historyRows.length!==1||historyRows[0].category!=='Автобус и метро')throw Error('bus')
+          const pick=el('historyList').querySelector('select')
+          pick.value='Такси';pick.onchange()
+          clickSample(0)
+          if(!pendingRows[0].match||pendingRows[0].selected||pendingRows[0].category!=='Такси')throw Error('duplicate')
+          applyRows()
+          statement()
+          if(pendingRows.filter(r=>r.selected).length!==3)throw Error('reconcile')
+          applyRows()
+          clickSample(5)
+          if(historyRows.length!==4)throw Error('count')
+          document.title='Demo passed'
+          </script>
+          EOF
+          google-chrome --headless --disable-gpu --dump-dom "file://$PWD/demo.html" > result.html
+          grep -q '<title>Demo passed</title>' result.html
+      - name: Verify public preview
+        run: |
+          git show HEAD:demo.html > expected.html
+          curl -fsSL --retry 2 --max-time 20 "https://raw.githack.com/$GITHUB_REPOSITORY/$GITHUB_SHA/demo.html" -o preview.html
+          cmp expected.html preview.html
