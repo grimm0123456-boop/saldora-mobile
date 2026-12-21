@@ -48,7 +48,7 @@ function spreadsheet(bytes){
  const strings=Array.from(xml('sharedStrings').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g),m=>plain(m[1]))
  return Array.from(xml('worksheets/sheet1').matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g),m=>{
   const row=[]
-  for(const [,col,attr,body] of m[1].matchAll(/<c\b[^>]*?\br="([A-E])\d+"([^>]*?)(?<!\/)>([\s\S]*?)<\/c>/g)){
+  for(const [,col,attr,body] of m[1].replace(/<c\b[^>]*\/>/g,'').matchAll(/<c\b[^>]*?\br="([A-E])\d+"([^>]*?)>([\s\S]*?)<\/c>/g)){
    const value=plain(body)
    row[col.charCodeAt(0)-65]=/t="s"/.test(attr)?strings[+value]:value
   }
@@ -58,7 +58,7 @@ function spreadsheet(bytes){
 function table(rows,stocks){
  const list=[];let skipped=0
  for(let [a='',b='',c='',d=''] of rows){
-  if(!a||/^(дата|тикер|date|ticker)$/i.test(a))continue
+  a=a.trim();b=b.trim();c=c.trim();d=d.trim();if(!a||/^(дата|тикер|date|ticker)$/i.test(a))continue
   try{
    if(stocks){
     const name=a.trim().toUpperCase(),n=Number(b)*parseAmount(c)
@@ -66,7 +66,7 @@ function table(rows,stocks){
     list.push({name,n,extra:c,count:b,direction:0});continue
    }
    const day=/^\d{5}$/.test(a)?new Date((+a-25569)*86400000).toISOString().slice(0,10):a.replace(/^(\d\d)\.(\d\d)\.(\d{4})$/,'$3-$2-$1')
-   if(!validDay(day)||/перевод|transfer/i.test(c+' '+d))throw Error()
+   if(!validDay(day)||/[^₸]*[€$£¥]|USD|EUR|RUB/i.test(b)||/перевод|transfer/i.test(c+' '+d))throw Error()
    const r={day,kind:/^[-−]/.test(b)?'expense':'income',amount:parseAmount(b.replace(/^[-+−]/,'')),note:c.slice(0,140)}
    list.push({...r,category:d||bank.classify(r)})
   }catch{skipped++}
