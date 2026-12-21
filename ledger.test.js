@@ -17,3 +17,11 @@ test('Все категории видны',()=>{
   const rows=Array.from({length:15},(_,i)=>({...row,kind:'expense',category:String(i)}))
   assert.equal(report(rows,'2026-03').groups.length,15)
 })
+
+test('Переводы между картами, на вклад и обратно',()=>{
+ const names=['A','Наличные','Депозит','Брокер','B']
+ const t={...row,kind:'transfer'}
+ const r=report([{...row,kind:'income',amount:950},{...t,dst:4},{...t,src:4,dst:2},{...t,src:2,dst:4,amount:75}],'2026-03',names)
+ assert.deepEqual(r.balances,[650,0,225,0,75])
+ assert.deepEqual([r.available,r.saved,r.returned,r.expense],[725,300,75,0])
+})
