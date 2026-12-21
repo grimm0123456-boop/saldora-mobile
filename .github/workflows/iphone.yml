@@ -1,4 +1,4 @@
-name: SALDORA iPhone · Чеки
+name: SALDORA iPhone · Депозиты
 on:
   workflow_dispatch:
   push:
@@ -17,6 +17,21 @@ jobs:
         with:
           node-version: 24
       - run: node --test ledger.test.js bank.test.js
+      - name: Check daily balances and expense markup
+        run: |
+          node - <<'JS'
+          const a=require('node:assert/strict'), app=require('fs').readFileSync('App.js','utf8')
+          a.doesNotMatch(app.slice(app.indexOf('function Editor('),app.indexOf('const pages=')),/> +</)
+          const plan=Function(app.slice(app.indexOf('function dailyPlan('),app.indexOf('function Deposit('))+';return dailyPlan')()
+          const transfer=(day,src=0,dst=2)=>({kind:'transfer',src,dst,day:'2026-12-'+day,amount:1000000})
+          const opts={start:2000000,months:2,monthly:0,rate:1200,compound:true,rows:[transfer('01'),transfer('10'),transfer('11',0,3)],account:2,date:'2026-12-01',asOf:'2026-12-10'}
+          a.equal(plan(opts)[0].earned,17425)
+          a.equal(plan(opts)[0].accrued,3616)
+          a.equal(plan(opts)[1].earned,20561)
+          a.equal(plan({...opts,rows:[...opts.rows,transfer('20',2,0)],start:1000000,asOf:'2026-12-31'})[0].earned,13479)
+          a.equal(plan({...opts,rows:[],date:'2024-02-29',asOf:'2024-02-29',rate:3660})[0].earned,2000)
+          a.equal(plan({...opts,rows:[{kind:'income',category:'Проценты',src:2,day:opts.asOf,amount:500}]})[0].accrued,658)
+          JS
       - name: Prepare Expo Go
         run: |
           mkdir preview
