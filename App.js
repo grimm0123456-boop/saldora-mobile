@@ -1,5 +1,5 @@
 import React,{useState,useRef,useEffect} from 'react'
-import {NativeModules,View,Text,ScrollView,Pressable,TextInput,Alert,Modal,KeyboardAvoidingView,Platform,StatusBar,AppState,Animated,Easing,AccessibilityInfo,Switch,BackHandler,useColorScheme} from 'react-native'
+import {Linking,NativeModules,View,Text,ScrollView,Pressable,TextInput,Alert,Modal,KeyboardAvoidingView,Platform,StatusBar,AppState,Animated,Easing,AccessibilityInfo,Switch,BackHandler,useColorScheme} from 'react-native'
 import {SafeAreaProvider,SafeAreaView} from 'react-native-safe-area-context'
 import {openDatabaseSync} from 'expo-sqlite'
 import {LinearGradient} from 'expo-linear-gradient'
@@ -237,13 +237,27 @@ function Deck({cardIds,activeCard,accounts,balance,width,update,motion,scroll}){
   set(i===activeCard&&!expanded)
   scroll.current?.scrollTo({y:y.current,animated:motion})
  }
- const card=i=><Card name={accounts[i]} n={balance(i)} width={width} onPress={()=>choose(i)}/>
+ const pending=useRef(null)
+ useEffect(()=>()=>clearTimeout(pending.current?.timer),[])
+ function tap(i){
+  clearTimeout(pending.current?.timer)
+  const url=bankSites[accounts[i]]
+  if(!url){pending.current=null;choose(i);return}
+  if(pending.current?.id===i){
+   pending.current=null
+   Linking.openURL(url).catch(()=>Alert.alert('Не удалось открыть банк',url))
+   return
+  }
+  pending.current={id:i,timer:setTimeout(()=>{pending.current=null;choose(i)},300)}
+ }
+ const card=i=><Card name={accounts[i]} n={balance(i)} width={width} onPress={()=>tap(i)}/>
  return <View onLayout={e=>{y.current=e.nativeEvent.layout.y}}>
   <Tap style={{...line,paddingBottom:10}} onPress={()=>choose(activeCard)}>
    <T b style={{flex:1}}>{accounts[activeCard]}</T><T b c={blue}>{expanded?'Свернуть ↑':'Все карты и наличные ↓'}</T>
   </Tap>
   <Animated.View style={{transform:[{translateY:v.interpolate({inputRange:[0,.35,1],outputRange:[0,-6,0]})},{scale:v.interpolate({inputRange:[0,.38,1],outputRange:[1,.972,1]})}]}}>
    {card(activeCard)}
+   {bankSites[accounts[activeCard]]&&<T size={12} c={muted}>Двойное нажатие · приложение или сайт банка</T>}
    {motion&&<View pointerEvents="none" style={{position:'absolute',inset:0,overflow:'hidden',borderRadius:24}}><Animated.View style={{width:width*.42,height:'100%',transform:[{translateX:v.interpolate({inputRange:[0,1],outputRange:[-width*.6,width*1.2]})},{skewX:'-18deg'}]}}><LinearGradient colors={['#ffffff00','#ffffff39','#ffffff00']} start={{x:0,y:0}} end={{x:1,y:0}} style={{flex:1}}/></Animated.View></View>}
   </Animated.View>
   {rest.slice(0,2).map((i,j)=><Animated.View key={i} style={{opacity:v.interpolate({inputRange:[0,.2,1],outputRange:[1,0,0]}),height:v.interpolate({inputRange:[0,1],outputRange:[7,0]}),marginHorizontal:12+j*12,borderBottomLeftRadius:14,borderBottomRightRadius:14,backgroundColor:i===1?'#0A9879':(banks[accounts[i]]||banks['Карта'])[0]}}/>)}
@@ -312,7 +326,7 @@ function dailyPlan({start,months,monthly,rate,compound,rows,account,date,asOf}){
  const changes=new Map(), first=asOf.slice(0,7)+'-01'
  let principal=start, paid='', interest=0, opened=date
  for(const r of rows){
-   const delta=r.src===account?(['opening','income'].includes(r.kind)?r.amount:-r.amount):
+   const delta=r.src===account?(['opening','income','up'].includes(r.kind)?r.amount:-r.amount):
       r.kind==='transfer'&&r.dst===account?r.amount:0
    if(!delta)continue
    if(r.day<opened)opened=r.day
@@ -594,6 +608,132 @@ class ScreenGuard extends React.Component {
   </SafeAreaView>
  }
 }
+const port=require('./port')
+const bankSites={'Kaspi Gold':'https://kaspi.kz/','Halyk':'https://halykbank.kz/','Freedom Bank':'https://bankffin.kz/','БЦК':'https://www.bcc.kz/','Forte':'https://forte.kz/','Jusan':'https://alataucitybank.kz/'}
+async function pickLocal(){
+ const result=await require('expo-document-picker').getDocumentAsync({copyToCacheDirectory:true})
+ if(result.canceled)return
+ const asset=result.assets[0], file=new (require('expo-file-system').File)(asset.uri)
+ if(file.size>5000000)throw Error('Выберите файл до 5 МБ')
+ return {file,name:asset.name.toLowerCase()}
+}
+function Backups({db,read,setRows,setPrefs}){
+ const {muted}=usePalette()
+ async function share(){
+  try{
+   const {File,Paths}=require('expo-file-system')
+   const file=new File(Paths.cache,'SALDORA-'+Date.now()+'.json')
+   file.create()
+   try{
+    file.write(port.backup(db))
+    await require('expo-sharing').shareAsync(file.uri,{mimeType:'application/json',UTI:'public.json'})
+   }finally{if(file.exists)file.delete()}
+  }catch(e){Alert.alert('Ошибка копирования',e.message)}
+ }
+ async function restore(){
+  try{
+   const picked=await pickLocal()
+   if(!picked)return
+   const data=JSON.parse(await picked.file.text())
+   port.check(data)
+   Alert.alert('Восстановить историю?',data.entries.length+' операций. Настройки будут заменены. Доступно только при пустой истории.',[
+    {text:'Отмена',style:'cancel'},{text:'Восстановить',onPress:()=>{
+     try{const p=port.restore(db,data);setPrefs(p);setRows(read());Alert.alert('История восстановлена')}
+     catch(e){Alert.alert('Не удалось восстановить',e.message)}
+    }}])
+  }catch(e){Alert.alert('Проверьте файл копии',e.message)}
+ }
+ return <Panel><T b size={18}>История и резервные копии</T>
+ <T c={muted}>Данные сохраняются на устройстве. Перед сменой проекта Expo сохраните копию в «Файлы». В ней есть ваши финансовые данные без пароля.</T>
+ <Button active label="Сохранить копию" onPress={share}/><Button label="Восстановить из JSON" onPress={restore}/></Panel>
+}
+function AccountFiles({db,read,setRows,src,accounts,balance,prefs,update,adjust}){
+ const {field,muted,green,red}=usePalette()
+ const [mode,set]=useState(''),[value,type]=useState(''),[preview,show]=useState(null)
+ const stocks=mode==='stocks'
+ function change(m){set(m===mode?'':m);show(null);type('')}
+ function review(data){
+  if(!data.rows.length||data.rows.length>500)throw Error('Нужно от 1 до 500 распознанных строк. Проверьте формат.')
+  const rows=stocks?data.rows.map(r=>({...r,selected:true})):bankTools.reconcile(data.rows,read(),src)
+  show({...data,rows})
+ }
+ async function pick(){
+  try{
+   const f=await pickLocal()
+   if(!f)return
+   let rows
+   if(f.name.endsWith('.xlsx'))rows=port.spreadsheet(await f.file.bytes())
+   else if(f.name.endsWith('.csv'))rows=(await f.file.text()).replace(/^\uFEFF/,'').split(/\r?\n/).map(s=>s.split(';'))
+   else throw Error('Выберите XLSX или CSV')
+   review(port.table(rows,stocks))
+  }catch(e){Alert.alert('Проверьте выписку',e.message)}
+ }
+ function apply(){
+  try{
+   const chosen=preview.rows.filter(r=>r.selected)
+   if(stocks){
+    const map=new Map((prefs.list9||[]).map(r=>[r.name.toUpperCase(),r]))
+    for(const {selected,...r} of chosen)map.set(r.name,r)
+    if(!update({list9:[...map.values()]}))return
+   }else{
+    db.withTransactionSync(()=>{
+     const fresh=bankTools.reconcile(preview.rows,read(),src)
+     if(fresh.some((r,i)=>preview.rows[i].selected&&r.match))throw Error('История изменилась. Загрузите выписку ещё раз.')
+     report([...read(),...chosen.map(r=>({...r,src}))],today().slice(0,7),accounts)
+     for(const r of chosen)db.runSync('INSERT INTO entries(day,kind,src,amount,category,note) VALUES(?,?,?,?,?,?)',r.day,r.kind,src,r.amount,r.category,r.note)
+    })
+    setRows(read())
+   }
+   change(mode);Alert.alert('Сохранено строк: '+chosen.length)
+  }catch(e){Alert.alert('Ошибка импорта',e.message)}
+ }
+ const count=preview?.rows.filter(r=>r.selected).length
+ return <Panel><T b size={17}>{accounts[src]} · {money(balance(src))}</T>
+ <Button label="Сверить остаток" active={mode==='edit'} onPress={()=>change('edit')}/>
+ <Button label="Импорт операций" active={mode==='file'} onPress={()=>change('file')}/>
+ {src===3&&<Button label="Загрузить акции" active={stocks} onPress={()=>change('stocks')}/>}
+ {mode==='edit'&&<>
+ <T c={muted}>Введите фактический остаток в ₸. Разница попадёт в историю за сегодня отдельно от доходов и расходов.</T>
+ <TextInput style={field} keyboardType="decimal-pad" placeholder="0,00" value={value} onChangeText={type}/>
+ <Button active label="Проверить разницу" onPress={()=>{
+  try{
+   const target=/^0+([.,]00?)?$/.test(value.trim())?0:parseAmount(value)
+   const diff=target-balance(src)
+   if(!diff)return Alert.alert('Остаток совпадает')
+   Alert.alert(accounts[src],money(balance(src))+' → '+money(target)+'\nКорректировка '+(diff>0?'+':'−')+money(Math.abs(diff)),[{text:'Отмена'},{text:'Записать',onPress:()=>{
+    try{adjust(src,target);change(mode)}catch(e){Alert.alert(e.message)}
+   }}])
+  }catch(e){Alert.alert(e.message)}
+ }}/></>}
+ {(stocks||mode==='file')&&!preview&&<>
+ <T c={muted}>{stocks?'Тикер · Количество · Цена в ₸. Совпавшие позиции обновятся без списаний со счёта.':'Дата · Сумма в ₸ · Описание · Категория. Расход со знаком минус. Переводы записывайте отдельно.'}</T>
+ <Button label="XLSX (первый лист) или CSV (;)" onPress={pick}/>
+ {!stocks&&<><T c={muted}>Или вставьте строки из PDF Kaspi с датой, типом операции и суммой.</T>
+ <TextInput multiline style={field} value={value} onChangeText={type} maxLength={100000} placeholder="Текст выписки"/>
+ <Button label="Разобрать текст" onPress={()=>{try{review(bankTools.pdf(value))}catch(e){Alert.alert(e.message)}}}/></>}</>}
+ {preview&&<>
+ <T b>Выбрано {count} · Пропущено {preview.skipped}</T>
+ <T c={muted}>Нажмите на строку, чтобы изменить выбор. Совпадения с историей исключены.</T>
+ {preview.rows.map((r,i)=><Pressable key={i} disabled={!!r.match} onPress={()=>show({...preview,rows:preview.rows.map((v,j)=>j===i?{...v,selected:!v.selected}:v)})} style={{paddingVertical:7}}>
+ <T b>{r.match?'Уже есть':r.selected?'✓':'○'} {stocks?r.name+' × '+r.count:r.day+' · '+r.category}</T>
+ <T c={stocks?muted:r.kind==='income'?green:red}>{stocks?money(r.n):(r.kind==='income'?'+':'−')+money(r.amount)+' '+r.note}</T></Pressable>)}
+ <Button active label={'Сохранить · '+count} disabled={!count} onPress={apply}/><Button label="Отмена" onPress={()=>change(mode)}/></>}
+ </Panel>
+}
+
+function InterestEdit({r,db,read,setRows}){
+ const {field}=usePalette()
+ const [value,set]=useState(null)
+ if(value===null)return <Button label="Исправить проценты" onPress={()=>set(String(r.amount/100))}/>
+ return <View><TextInput style={field} keyboardType="decimal-pad" value={value} onChangeText={set}/>
+ <Button label="Сохранить" active onPress={()=>{
+  try{
+   const n=parseAmount(value)
+   if(db.runSync("UPDATE entries SET amount=? WHERE id=? AND amount=? AND kind='income' AND category='Проценты'",n,r.id,r.amount).changes!==1)throw Error('Обновите историю')
+   setRows(read());set(null)
+  }catch(e){Alert.alert(e.message)}
+ }}/><Button label="Отмена" onPress={()=>set(null)}/></View>
+}
 function WalletScreen(){
   const [db]=useState(()=>{
     const conn=openDatabaseSync('wallet.db')
@@ -653,6 +793,12 @@ function WalletScreen(){
     const d=new Date(year,m-1+n,1)
     const key=d.getFullYear()+'-'+pad(d.getMonth()+1)
     setSelected(key===current?null:key)
+  }
+  function adjust(src,target){
+   const diff=target-report(read(),today().slice(0,7),accounts,ids).balances[src]
+   if(!diff)return
+   lock.current=false
+   save({kind:diff>0?'up':'down',dst:null,amount:Math.abs(diff),category:'Корректировка',note:'',day:today(),src})
   }
   function save(r){
     if(lock.current)return
@@ -791,7 +937,7 @@ function WalletScreen(){
 
   {[9,10,11,12,13].includes(tab)&&<Tracker key={tab+'-'+month} id={tab} {...{prefs,update,month,motion}}/>}
   <Bank visible={tab===14} {...{db,read,setRows,accounts,ids}}/>
-  {tab===14&&<>
+  {tab===14&&<><Backups {...{db,setPrefs,setRows,read}}/>
   <Panel><T b>Язык / Тіл</T><Choices items={[['ru','Русский'],['kk','Қазақша']]} value={prefs.lang||'ru'} onChange={lang=>update({lang})}/></Panel>
    <Studio prefs={prefs} update={update}/>
    <Panel><View style={line}><T b>Анимация</T><Switch disabled={reduced} value={motion} onValueChange={v=>update({motion:v})}/></View>
@@ -805,6 +951,7 @@ function WalletScreen(){
   {kind&&<Panel><T>{pages[tab][0]} за месяц</T><Amount n={data[kind]} color={kind==='income'?green:red}/><Button active label={kind==='income'?'Добавить доход':'Добавить расход'} onPress={()=>open(kind)}/></Panel>}
   {[0,3].includes(tab)&&flows}
   {[0,3,6,8].includes(tab)&&<Breakdown data={data}/>}
+  {!adding&&[1,2,9].includes(tab)&&<AccountFiles key={acct??activeCard} {...{db,read,setRows,src:acct??activeCard,accounts,balance,prefs,update,adjust}}/>}
   {!adding&&[0,1,2,5,6,7,9].includes(tab)&&<Panel>
   <View style={line}><T size={18} b style={{flex:1}}>{tab===1?accounts[activeCard]+' · за месяц':tab?'Операции за месяц':'Последние операции'}</T>{!tab&&<Button label="Все ›" onPress={()=>go(7)}/>}</View>
   {tab===6&&<><TextInput style={field} placeholder={tr("Найти товар или категорию")} placeholderTextColor={muted} value={query} onChangeText={setQuery} clearButtonMode="while-editing"/>{!!term&&<T b>По поиску: {money(hits.reduce((s,r)=>s+r.amount,0))}</T>}</>}
@@ -813,7 +960,8 @@ function WalletScreen(){
     <View style={{flexGrow:1,flexBasis:120,gap:4}}><T b>{r.category}</T><T size={13} c={muted}>{r.day.slice(8)}.{pad(m)} · {accounts[r.src]}{r.kind==='transfer'?' → '+accounts[r.dst]:''}</T>
     {r.items?.map((p,i)=>(!!p.product||r.items.length>1)&&<View key={i}>{!!p.product&&<T raw b>{p.product}</T>}{r.items.length>1&&<T size={13}>{p.category} · {money(p.amount)}</T>}</View>)}
     {!!r.note&&<T raw c={muted}>{r.note}</T>}</View>
-    <View style={{alignItems:'flex-end'}}><T b c={r.kind==='income'?green:r.kind==='expense'?red:ink}>{tab===1&&r.kind==='transfer'?(r.src===activeCard?'−':'+'):r.kind==='income'?'+':r.kind==='expense'?'−':''}{money(r.amount)}</T>
+    <View style={{alignItems:'flex-end'}}><T b c={r.kind==='income'?green:r.kind==='expense'?red:ink}>{tab===1&&r.kind==='transfer'?(r.src===activeCard?'−':'+'):['income','up'].includes(r.kind)?'+':['expense','down'].includes(r.kind)?'−':''}{money(r.amount)}</T>
+    {r.kind==='income'&&r.category==='Проценты'&&<InterestEdit {...{r,db,read,setRows}}/>}
     {tab===6&&r.kind==='expense'&&<Button label="Состав чека" onPress={()=>{lock.current=false;setEdit({...r,existing:true})}}/>}
     {tab===7&&<Button label="Удалить" onPress={()=>remove(r)}/>}</View>
   </View>)}</Panel>}
