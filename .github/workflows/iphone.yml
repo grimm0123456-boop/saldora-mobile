@@ -1,4 +1,4 @@
-name: SALDORA iPhone · Қазақша
+name: SALDORA iPhone · Чеки
 on:
   workflow_dispatch:
   push:
