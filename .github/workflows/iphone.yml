@@ -1,0 +1,60 @@
+name: SALDORA iPhone
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/iphone.yml']
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test ledger.test.js bank.test.js
+      - name: Prepare Expo Go
+        run: |
+          mkdir preview
+          cp App.js ledger.js bank.js preview/
+          cd preview
+          echo '{"name":"saldora","version":"1.0.0","private":true,"main":"node_modules/expo/AppEntry.js"}' > package.json
+          npm install --legacy-peer-deps expo@58
+          node - <<'JS'
+          const versions=require('./node_modules/expo/bundledNativeModules.json')
+          const deps=require('../package.json').dependencies
+          const list=Object.keys(deps).filter(k=>k!=='expo').map(k=>k+'@'+(versions[k]||deps[k]))
+          console.log(list)
+          require('child_process').execFileSync('npm',['install','--legacy-peer-deps',...list],{stdio:'inherit'})
+          JS
+          npx expo export --platform ios --no-bytecode
+      - name: Generate iPhone link
+        run: |
+          mkdir snack
+          cd snack
+          npm init -y >/dev/null
+          npm install snack-sdk@latest
+          node - <<'JS'
+          const sdk=require('snack-sdk')
+          console.log(Object.keys(sdk),sdk.supportedSdkVersions)
+          const files={},fs=require('fs')
+          for(const name of ['App.js','ledger.js','bank.js'])files[name]={type:'CODE',contents:fs.readFileSync('../preview/'+name,'utf8')}
+          const dependencies={}
+          for(const [name,version] of Object.entries(require('../preview/package.json').dependencies)){
+            if(!['expo','react','react-native'].includes(name)) dependencies[name]={version:version.replace(/^\^/,'')}
+          }
+          const snack=new sdk.Snack({name:'SALDORA',description:'SALDORA for iPhone',sdkVersion:'58.0.0',files,dependencies})
+          ;(async()=>{
+            const state=await snack.getStateAsync()
+            console.log(state.sdkVersion, state.dependencies)
+            if(Object.values(state.dependencies).some(d=>d.error)) throw Error('Unresolved dependencies')
+            const {id,url}=await snack.saveAsync()
+            if(!id)throw Error('Missing Snack ID')
+            console.log(id,url)
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'[SALDORA](https://snack.expo.dev/'+id+')')
+          })().then(()=>process.exit(0))
+          JS
