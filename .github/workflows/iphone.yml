@@ -1,4 +1,4 @@
-name: SALDORA iPhone · Депозиты
+name: SALDORA iPhone · Freedom SuperApp
 on:
   workflow_dispatch:
   push:
@@ -22,6 +22,15 @@ jobs:
           node - <<'JS'
           const a=require('node:assert/strict'), app=require('fs').readFileSync('App.js','utf8')
           a.doesNotMatch(app.slice(app.indexOf('function Editor('),app.indexOf('const pages=')),/> +</)
+          const code=app.slice(app.indexOf(' const directFreedom='),app.indexOf(' const card=i=>',app.indexOf(' const directFreedom=')))
+          const urls=[], accounts=['Freedom Bank','Kaspi Gold']
+          const tap=Function('Linking','Platform','prefs','accounts','bankSites','pending',code+';return tap')({openURL:url=>{urls.push(url);return Promise.resolve()}},{OS:'ios'},{},accounts,{'Freedom Bank':'https://bankffin.kz/','Kaspi Gold':'https://kaspi.kz/'},{current:null})
+          tap(0)
+          a.deepEqual(urls,[])
+          tap(0)
+          tap(1)
+          tap(1)
+          a.deepEqual(urls,['bankffinlink://','https://kaspi.kz/'])
           const plan=Function(app.slice(app.indexOf('function dailyPlan('),app.indexOf('function Deposit('))+';return dailyPlan')()
           const transfer=(day,src=0,dst=2)=>({kind:'transfer',src,dst,day:'2026-12-'+day,amount:1000000})
           const opts={start:2000000,months:2,monthly:0,rate:1200,compound:true,rows:[transfer('01'),transfer('10'),transfer('11',0,3)],account:2,date:'2026-12-01',asOf:'2026-12-10'}
