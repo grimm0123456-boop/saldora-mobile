@@ -9,7 +9,7 @@ export function LinearGradient({colors,style,children}){
 }
 export const Alert={alert(title,body,buttons){
  const msg=[title,body].filter(Boolean).join('\n')
- const actions=buttons?.filter(b=>b.style!=='cancel')||[]
+ const actions=buttons?.filter(b=>b.style!=='cancel'&&typeof b.onPress==='function')||[]
  if(!actions.length)return window.alert(msg)
  for(const a of actions)if(window.confirm(msg+'\n'+a.text+'?'))return a.onPress?.()
  buttons.find(b=>b.style==='cancel')?.onPress?.()

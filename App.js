@@ -331,9 +331,11 @@ function Deck({prefs,cardIds,activeCard,accounts,balance,width,update,motion,scr
    'Bereke Bank':'bbank://banking.berekebank.kz'
  }
  function launch(bank){
-   const url=Platform.OS==='ios'?iosBankLinks[bank]:bankSites[bank]
+   const iosWeb=Platform.OS==='web'&&(/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1))
+   const url=(Platform.OS==='ios'||iosWeb)?iosBankLinks[bank]:bankSites[bank]
    if(!url)return
    const failed=()=>Alert.alert(tr('Не удалось открыть банк'),bank)
+   if(iosWeb){try{window.location.assign(url)}catch{failed()}return}
    return Linking.openURL(url).catch(()=>{
      if(Platform.OS==='ios'&&bank==='Bereke Bank')return Linking.openURL('https://berekebank.onelink.me/lyyx/storelink').catch(failed)
      failed()
@@ -400,7 +402,7 @@ function Budget({prefs,update,data,month,motion,rows,scroll}){
  <TextInput style={field} placeholderTextColor={muted} placeholder={tr("На что? Например, обеды на работе")} maxLength={90} value={note} onChangeText={setNote}/>
  <T c={muted} size={13}>Заметка поясняет цель. Считаются все траты {cat?'в категории «'+cat+'»':'за месяц'}.</T>
  <Button active label={items.some(l=>l.category===cat)?'Обновить лимит':'Сохранить лимит'} onPress={()=>{try{write(parseAmount(amount))}catch(e){notify(e.message)}}}/>
- {items.some(l=>l.category===cat)&&<Button label="Удалить лимит" onPress={()=>notify('Удалить лимит?',cat||'Все расходы',[{text:'Отмена'},{text:'Удалить',style:'destructive',onPress:()=>write(0)}])}/>}
+ {items.some(l=>l.category===cat)&&<Button label="Удалить лимит" onPress={()=>notify('Удалить лимит?',cat||'Все расходы',[{text:'Отмена',style:'cancel'},{text:'Удалить',style:'destructive',onPress:()=>write(0)}])}/>}
  </Rise>}</Panel>
  {items.map(l=>{
  const used=l.category?(data.groups.find(([k])=>k===l.category)?.[1]||0):data.expense
@@ -651,7 +653,7 @@ function Organizer({id,prefs,update,month,motion,accounts,cardIds,activeCard,db,
  <Button active label="Подтвердить" onPress={()=>pay(r,i)}/><Button label="Отмена" onPress={()=>P(null)}/></>}
  {(!done||bill)&&<Button label="Изменить" onPress={()=>{P(null);I(i);N(r.name);A(r.n?String(r.n/100):'');E(goal?r.extra?String(r.extra/100):'':String(r.extra||''));C(r.category||'Другое');G(Object.keys(groups).find(k=>groups[k].split('|').includes(r.category))||'Дом')}}/>}
  <Button label="Удалить" onPress={()=>{if(goal&&r.moves?.length&&saved)return notify('Сначала снимите остаток из цели')
- notify('Удалить?', 'Записи в истории сохранятся',[{text:'Отмена'},{text:'Удалить',onPress:()=>{if(update({[key]:items.filter((_,j)=>j!==i)}))reset()}}])}}/>
+ notify('Удалить?', 'Записи в истории сохранятся',[{text:'Отмена',style:'cancel'},{text:'Удалить',onPress:()=>{if(update({[key]:items.filter((_,j)=>j!==i)}))reset()}}])}}/>
  </Panel>})}
  <Panel><T size={18} b>{idx<0?'Добавить':'Изменить'}</T>
  {input(goal?'Цель':debt?'Имя':plan?'Что купить':'Платёж',name,N,false)}
@@ -690,7 +692,7 @@ function Tracker({id,prefs,update,month,motion}){ const {ink,muted,blue,green,re
  {id===9&&<T>{r.count} шт. × {r.extra} ₸</T>}
  <View style={line}>
  {(id===10||id===9)&&<Button label={id===10?'Обновить сумму':'Обновить цену'} onPress={()=>{N(r.name);A(r.count);E('');setIndex(i)}}/>}
- <Button label="Удалить" onPress={()=>notify('Удалить запись?',r.name,[{text:'Отмена'},{text:'Удалить',onPress:()=>{update({[key]:items.filter((_,j)=>j!==i)});setIndex(-1);N('');A('');E('')}}])}/>
+ <Button label="Удалить" onPress={()=>notify('Удалить запись?',r.name,[{text:'Отмена',style:'cancel'},{text:'Удалить',onPress:()=>{update({[key]:items.filter((_,j)=>j!==i)});setIndex(-1);N('');A('');E('')}}])}/>
  </View></View>)}
  {id===11&&<Choices items={[[0,'Я должен'],[1,'Мне должны']]} value={direction} onChange={D}/>}
  {labels.map((l,i)=><TextInput key={l} style={{...field,backgroundColor:paper}} placeholder={tr(l)} accessibilityLabel={tr(l)} placeholderTextColor={muted} value={[name,amount,extra][i]} keyboardType={i?'decimal-pad':'default'} onChangeText={[N,A,E][i]}/>)}
@@ -935,7 +937,7 @@ function AccountFiles({db,read,setRows,src,accounts,balance,prefs,update,adjust}
    const target=/^0+([.,]00?)?$/.test(value.trim())?0:parseAmount(value)
    const diff=target-balance(src)
    if(!diff)return Alert.alert('Остаток совпадает')
-   Alert.alert(accounts[src],money(balance(src))+' → '+money(target)+'\nКорректировка '+(diff>0?'+':'−')+money(Math.abs(diff)),[{text:'Отмена'},{text:'Записать',onPress:()=>{
+   Alert.alert(accounts[src],money(balance(src))+' → '+money(target)+'\nКорректировка '+(diff>0?'+':'−')+money(Math.abs(diff)),[{text:'Отмена',style:'cancel'},{text:'Записать',onPress:()=>{
     try{adjust(src,target);change(mode)}catch(e){Alert.alert(e.message)}
    }}])
   }catch(e){Alert.alert(e.message)}
@@ -1118,7 +1120,9 @@ function WalletScreen(){
     a.start();return ()=>a.stop()
   },[tab,month,motion,weekly,offset])
   function go(i){addDep(false);setTab(i);setShowAdd(false);scroll.current?.scrollTo({y:0,animated:false})}
-  const cardIds=accounts.map((_,i)=>i).filter(i=>i<=1||(i>=4&&!ids.includes(i)))
+  const walletIds=accounts.map((_,i)=>i).filter(i=>i<=1||(i>=4&&!ids.includes(i)))
+  const hiddenWallet=prefs.hiddenWallet||[]
+  const cardIds=walletIds.filter(i=>i<=1||!hiddenWallet.includes(i))
   const activeCard=cardIds.includes(prefs.activeCard)?prefs.activeCard:0
   const quickOpen=useRef(null)
   quickOpen.current=()=>{
@@ -1163,8 +1167,17 @@ function WalletScreen(){
   const hits=term?detailed.filter(r=>r.day.startsWith(month)&&r.kind==='expense'&&[r.product,r.category,tr(r.category),r.note].some(s=>s?.toLowerCase().includes(term))):[]
   const hitIds=new Set(hits.map(r=>r.id))
   const list=entries.filter(r=>tab===1?r.src===activeCard||r.dst===activeCard:acct!==null?r.src===acct||r.dst===acct:!kind||r.kind===kind).filter(r=>!term||hitIds.has(r.id))
-  const addCardPanel=<><Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
-   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>notify('Добавить отдельную карту?',b+' · Новый счёт с нулевым остатком. Для смены банка текущей карты откройте настройки.',[{text:'Отмена'},{text:'Добавить',onPress:()=>{if(update({activeCard:accounts.length,[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel></>
+  const addCardPanel=<>
+   {walletIds.some(i=>i>=4)&&<Panel><T b size={18}>Видимость в кошельке</T>
+   <T c={muted}>Скрытые счета сохраняют баланс и историю. Вернуть их можно здесь.</T>
+   {walletIds.filter(i=>i>=4).map(i=>{
+    const hidden=hiddenWallet.includes(i)
+    return <View key={i} style={line}><T b style={{flex:1}}>{accounts[i]}</T>
+     <Button label={hidden?'Вернуть':'Скрыть'} onPress={()=>update({hiddenWallet:hidden?hiddenWallet.filter(k=>k!==i):[...hiddenWallet,i],activeCard:activeCard===i?0:activeCard})}/>
+    </View>
+   })}</Panel>}
+   <Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
+   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>notify('Добавить отдельную карту?',b+' · Новый счёт начнёт с 0 ₸. Остальные карты сохранятся.',[{text:'Отмена',style:'cancel'},{text:'Добавить',onPress:()=>{if(update({activeCard:accounts.length,[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel></>
   const hero=<LinearGradient colors={gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{padding:20,borderRadius:radius,overflow:'hidden',gap:7}}>
     {Array.from({length:10},(_,i)=><View key={i} pointerEvents="none" style={{position:'absolute',right:-145+i*10,top:-128+i*5,width:226,height:226,borderRadius:113,borderWidth:1.3,borderColor:'#D7C5FF58'}}/>)}
     <T c="#EFEAFF">{acct!==null?tab===2?'На депозите сейчас':'Свободно у брокера':'Доступно сейчас'}</T>
@@ -1212,10 +1225,10 @@ function WalletScreen(){
   {!rows.length&&<Button label="Внести начальный остаток" onPress={()=>open('opening')}/>}
   </>}
   {(tab===0||tab===1)&&<>
-  <View style={line}><T b size={19}>Кошелёк</T><Button label={tab?(showAdd?'Закрыть':'＋ Карта'):'Все счета ›'} onPress={()=>tab?setShowAdd(!showAdd):go(1)}/></View>
+  <View style={line}><T b size={19}>Кошелёк</T><Button label={tab?(showAdd?'Закрыть':'Карты и счета'):'Все счета ›'} onPress={()=>tab?setShowAdd(!showAdd):go(1)}/></View>
  {fix&&<Button active label="Оставить одну Kaspi Gold с историей" onPress={()=>{const patch=relabel(prefs,read());if(patch)update(patch)}}/>}
   {tab===1&&showAdd&&addCardPanel}
-  <Deck key={tab} {...{prefs,cardIds,activeCard,accounts,balance,width,update,motion,scroll}}/>
+  <Deck key={tab+'-'+activeCard} {...{prefs,cardIds,activeCard,accounts,balance,width,update,motion,scroll}}/>
 
   {tab===1&&<><Button label={'Перевести со счёта «'+accounts[activeCard]+'»'} active onPress={()=>open('transfer')}/>
   <Panel>{[...ids,3].map(i=><Tap key={i} style={line} onPress={()=>i===3?go(9):(selectDep(i),go(2))}><Icon icon={[null,Coins,Landmark,ChartNoAxesCombined][i]||Landmark}/><T style={{flex:1}}>{accounts[i]}</T><T b>{money(balance(i))}</T><ChevronRight color={blue} size={16}/></Tap>)}</Panel>
