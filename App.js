@@ -51,7 +51,7 @@ function Studio({prefs,update}){
 const colors=['#7842ED','#E89339','#09998C','#A36ADD','#EB6688','#4D90A6']
 const kinds={expense:'Расход',income:'Доход',transfer:'Перевод',opening:'Остаток'}
 const groups={
- 'Еда':'Продукты|Кафе|Рестораны|Доставка еды|Кофе|Столовая|Фастфуд|Сладости',
+ 'Еда':'Продукты|Кафе|Рестораны|Доставка еды|Кофе|Столовая|Фастфуд|Сладости|Напитки|Без категории',
  'Дом':'Жильё|Аренда|Коммунальные услуги|Электричество|Вода|Отопление|Ремонт|Мебель|Бытовая химия|Бытовая техника|Домофон|Охрана',
  'Транспорт':'Транспорт|Такси|Автобус и метро|Бензин|Газ|Парковка|Автомойка|Ремонт авто|Запчасти|Автострахование|Аренда авто|Платные дороги',
  'Обязательства':'Кредиты|Ипотека|Рассрочка|Kaspi Red|Kaspi Кредит|Комиссии|Налоги|Штрафы|Страхование|Алименты',
@@ -100,7 +100,7 @@ function Choices({items,value,onChange}) {
     <Button key={key} label={name} active={key===value} onPress={()=>onChange(key)}/>)}</View>
 }
 function splitQuick(raw){
- const s=raw.trim().replace(/[\u00a0\u202f]/g,' ')
+ const s=raw.trim().replace(/(\d)\s*(?:тг\.?|тенге|kzt)(?=\s|$)/gi,'$1₸').replace(/([а-яёa-z])(\d+)(?=₸?$)/i,'$1 $2').replace(/[\u00a0\u202f]/g,' ')
  const match=s.match(/^(\d+(?: \d{3})*(?:[.,]\d{1,2})?)\s*₸?(?:\s+(.+)|$)/)
  const end=match?null:s.match(/^(.+?)\s+(\d+(?: \d{3})*(?:[.,]\d{1,2})?)\s*₸?$/)
  const label=(match?match[2]||'':end?end[1]:s).trim()
@@ -111,7 +111,7 @@ function splitQuick(raw){
 function quickKey(s){return String(s||'').toLowerCase().replace(/ё/g,'е').replace(/[^a-zа-яәғқңөұүһі0-9]+/g,' ').trim()}
 const quickRules={
  income:[['Зарплата','зарплата|зп|аванс|жалақы|айлық'],['Подработка','подработка|фриланс|қосымша жұмыс'],['Подарок','подарок|сыйлық'],['Проценты','проценты|сыйақы']],
- expense:[['Сигареты','сигареты|сигарета|темекі|табак'],['Автобус и метро','автобус|метро|onay|оңай|проезд'],['Доставка еды','доставка еды|яндекс еда|wolt|glovo'],['Такси','такси|яндекс|yandex go|indrive'],['Кофе','кофе|капучино|латте|кофехана'],['Фастфуд','шаурма|донер|бургер|пицца|kfc'],['Развлечения','компьютерный клуб|компьютер клубы|компы|киберклуб'],['Продукты','продукты|magnum|магнум|хлеб|молоко|нан|сүт|азық түлік'],['Аптека','аптека|дәріхана|лекарства'],['Бензин','бензин|азс|заправка'],['Кафе','кафе|обед|түскі ас'],['Кино','кино|кинотеатр'],['Мобильная связь','beeline|tele2|activ'],['Аренда','аренда|пәтерақы']]
+ expense:[['Напитки','сок|энергетик|энергетики|шырын|сусын'],['Сигареты','сигареты|сигарета|темекі|табак'],['Автобус и метро','автобус|метро|onay|оңай|проезд'],['Доставка еды','доставка еды|яндекс еда|wolt|glovo'],['Такси','такси|яндекс|yandex go|indrive'],['Кофе','кофе|капучино|латте|кофехана'],['Фастфуд','шаурма|донер|бургер|пицца|kfc'],['Развлечения','компьютерный клуб|компьютер клубы|компы|киберклуб'],['Продукты','продукты|magnum|магнум|хлеб|молоко|нан|сүт|азық түлік'],['Аптека','аптека|дәріхана|лекарства'],['Бензин','бензин|азс|заправка'],['Кафе','кафе|обед|түскі ас'],['Кино','кино|кинотеатр'],['Мобильная связь','beeline|tele2|activ'],['Аренда','аренда|пәтерақы']]
 }
 function quickMatches(kind,label,list,translate=x=>x){
  const key=quickKey(label)
@@ -167,7 +167,7 @@ function Editor({history,cardIds,previous,close,save,initial,accounts,motion}){ 
     R(text);setValue(v);setKind(k);setError('')
     setProduct(k==='expense'?label:'');setNote(k==='income'?label:'')
     if(!manual||k!==kind||!text.trim()){
-      M(false);setCategory(suggestQuick(k,label,history,allFor(k),tr))
+      M(false);setCategory(suggestQuick(k,label,history,allFor(k),tr)||(k==='expense'&&v?'Без категории':''))
     }
   }
   if(fast){
@@ -672,9 +672,9 @@ function Tracker({id,prefs,update,month,motion}){ const {ink,muted,blue,green,re
  function add(){
  try{
  if(!name.trim())throw Error('Заполните название')
- if(id===9&&!/^[1-9]\d{0,7}$/.test(amount))throw Error('Укажите целое количество акций')
+ if(id===9&&(!/^\d{1,8}([.,]\d{1,8})?$/.test(amount)||!Number(amount.replace(',','.'))))throw Error('Укажите количество акций')
  if(id===13&&!/^([1-9]|[12]\d|3[01])$/.test(extra))throw Error('Введите день от 1 до 31')
- const n=id===9?Number(amount)*parseAmount(extra):parseAmount(amount)
+ const n=id===9?Math.round(Number(amount.replace(',','.'))*parseAmount(extra)):parseAmount(amount)
  if(!Number.isSafeInteger(n))throw Error('Слишком большая сумма')
  const next=items.slice();next[index<0?items.length:index]={name:name.trim(),n,extra:id===10?(extra.trim()?parseAmount(extra):0):extra,direction,count:amount};if(update({[key]:next})){setIndex(-1);N('');A('');E('')}
  }catch(e){notify(e.message)}
@@ -1199,7 +1199,14 @@ function WalletScreen(){
   {(tab===0||(acct!==null&&!adding))&&hero}
   {tab===0&&<>
   {missed.length>0&&<Pressable onPress={()=>go(13)}><Panel><T b c={red}>Пропущен платёж</T>{missed.slice(0,3).map(({r,d},i)=><T raw key={i}>{d} · {r.name} · {money(r.n)}</T>)}<T c={blue}>Регулярные платежи</T></Panel></Pressable>}
-  <Pressable onPress={()=>go(10)}><Panel><View style={line}><T b>Накопления</T><T c={green} size={19} b>{money((prefs.list10||[]).reduce((a,r)=>a+port.goalSum(r),0))} ›</T></View></Panel></Pressable>
+  <Pressable onPress={()=>go(10)}><Panel>
+   <View style={line}><T b>Накопления</T>{prefs.list10?.length?<T b size={19} c={green}>{money(prefs.list10.reduce((a,r)=>a+port.goalSum(r),0))} ›</T>:<T b c={blue}>Создать цель</T>}</View>
+   {(prefs.list10||[]).slice(0,2).map((r,i)=>{
+    const sum=port.goalSum(r),p=r.n?Math.max(0,sum/r.n):0
+    return <View key={i} style={{gap:6}}><View style={line}><View style={{flex:1}}><T raw b>{r.name}</T></View><T b c={green}>{Math.floor(p*100)}%</T></View>
+     <Progress motion={motion} value={Math.min(1,p)} color={green}/><T c={muted} size={13}>{money(sum)} / {money(r.n)}</T></View>
+   })}
+  </Panel></Pressable>
   <Button active label="Быстрый ввод" onPress={()=>{lock.current=false;setEdit({kind:'expense',src:activeCard,dst:activeCard===1?0:1,fast:true})}}/>
   <View style={line}>{[...pages.slice(5,7),['Перевод',ArrowRightLeft],pages[7]].map(([s,G],i)=><Tap key={s} style={{alignItems:'center',gap:6,flex:1}} onPress={()=>i===3?go(7):open(['income','expense','transfer'][i])}><Icon icon={G} size={49} color={[green,red,'white',blue][i]} bg={[soft,soft,dark?'#414056':blue,soft][i]}/><T b size={12}>{['Доход','Расход','Перевод','История'][i]}</T></Tap>)}</View>
   {!rows.length&&<Button label="Внести начальный остаток" onPress={()=>open('opening')}/>}
@@ -1249,6 +1256,7 @@ function WalletScreen(){
 
   {[10,11,12,13].includes(tab)&&<Organizer key={tab+'-'+month} id={tab} {...{prefs,update,month,motion,accounts,cardIds,activeCard,db,read,setRows,setPrefs,ids}}/>}
   {tab===9&&<Tracker key={tab+'-'+month} id={tab} {...{prefs,update,month,motion}}/>}
+  {tab===9&&!!prefs.desktopTrades?.length&&<Panel><T b>Сделки с компьютера</T>{prefs.desktopTrades.map((r,i)=><T raw key={i}>{r}</T>)}</Panel>}
   <Bank visible={tab===14} {...{db,read,setRows,accounts,ids}}/>
   {tab===14&&<>{Platform.OS==='ios'&&<Button active label="Проверить уведомление" onPress={testQuick}/>}<Backups {...{db,setPrefs,setRows,read}}/>
   <Panel><T b>Язык / Тіл</T><Choices items={[['ru','Русский'],['kk','Қазақша']]} value={prefs.lang||'ru'} onChange={lang=>update({lang})}/></Panel>
@@ -1467,7 +1475,7 @@ const kk={
   "Лимит на месяц": "Айлық шек",
   "Инвестиции": "Инвестициялар",
   "Брокерский счёт и акции": "Брокерлік шот және акциялар",
-  "Накопления": "Жинақ",
+  "Накопления": "Жинақ", "Без категории":"Санатсыз","Напитки":"Сусындар","Создать цель":"Мақсат жасау","Сделки с компьютера":"Компьютердегі мәмілелер",
   "Цели и прогресс": "Мақсаттар мен жетістіктер",
   "Долги": "Қарыздар",
   "Кому и сколько": "Кімге және қанша",
@@ -1547,7 +1555,7 @@ const kk={
   "Платёж": "Төлем",
   "День месяца": "Айдың күні",
   "Заполните название": "Атауын енгізіңіз",
-  "Укажите целое количество акций": "Акция санын бүтін санмен енгізіңіз",
+  "Укажите количество акций": "Акция санын бүтін санмен енгізіңіз",
   "Введите день от 1 до 31": "1 мен 31 аралығындағы күнді енгізіңіз",
   "Слишком большая сумма": "Сома тым үлкен",
   "Акции по вашей оценке": "Өз бағаңыз бойынша акциялар",
