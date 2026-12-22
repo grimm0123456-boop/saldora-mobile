@@ -505,6 +505,85 @@ function Breakdown({data}){ const {ink,muted,blue,green,red,paper,soft,surface,d
  </>}</Panel>
 }
 
+function Organizer({id,prefs,update,month,motion,accounts,cardIds,activeCard,db,read,setRows,setPrefs,ids}){
+ const {field,muted,green,red,blue}=usePalette()
+ const goal=id===10,debt=id===11,plan=id===12,bill=id===13
+ const key=plan?'plans'+month:'list'+id,items=prefs[key]||[]
+ const [dir,D]=useState(0),[name,N]=useState(''),[amount,A]=useState(''),[extra,E]=useState(''),[idx,I]=useState(-1)
+ const [group,G]=useState('Дом'),[cat,C]=useState('Коммунальные услуги')
+ const [pick,P]=useState(null),[sum,S]=useState(''),[src,F]=useState(activeCard),busy=useRef(false)
+ const day=today(),now=day.slice(0,7)
+ const visible=items.map((r,i)=>({r,i})).filter(({r})=>!debt||Number(r.direction||0)===dir)
+ const total=visible.reduce((a,{r})=>a+(goal?port.goalSum(r):r.paid?.[bill?now:'done']?0:r.n),0)
+ function input(title,value,set,numeric=true){return <View style={{gap:5}}><T b>{title}</T><TextInput style={field} accessibilityLabel={tr(title)} placeholderTextColor={muted} placeholder={tr(title)} keyboardType={numeric?'decimal-pad':'default'} value={value} onChangeText={set}/></View>}
+ function reset(){N('');A('');E('');I(-1);P(null)}
+ function submit(){
+ try{
+ if(!name.trim())throw Error('Заполните название')
+ if(bill&&!/^([1-9]|[12]\d|3[01])$/.test(extra))throw Error('Введите день от 1 до 31')
+ const n=goal&&!amount.trim()?0:parseAmount(amount)
+ const r={...items[idx],name:name.trim(),n,direction:dir,extra:goal?(extra.trim()&&!/^0([.,]0+)?$/.test(extra)?parseAmount(extra):0):extra}
+ if(goal&&port.goalSum(r)<0)throw Error('Проверьте сумму')
+ if(bill||plan)r.category=cat
+ if(bill)r.start=r.start||now
+ const list=items.slice();list[idx<0?items.length:idx]=r
+ if(update({[key]:list}))reset()
+ }catch(e){notify(e.message)}
+ }
+ function choose(i,action,period='done'){busy.current=false;S('');F(activeCard);P({i,action,period})}
+ function pay(r,i){
+ if(busy.current)return
+ try{
+ const {action,period}=pick,amount=goal?parseAmount(sum):r.n
+ const kind=goal?(action==='save'?'down':'up'):debt?(dir?'up':'down'):'expense'
+ if(kind!=='up'&&report(read(),now,accounts,ids).balances[src]<amount)throw Error('Недостаточно денег на счёте')
+ busy.current=true
+ let next
+ db.withTransactionSync(()=>{
+ const category=goal?(action==='save'?'В накопления':'Из накоплений'):debt?'Возврат долга':r.category||'Другое'
+ const ref=db.runSync('INSERT INTO entries(day,kind,src,dst,amount,category,note) VALUES (?,?,?,?,?,?,?)',day,kind,src,null,amount,category,r.name).lastInsertRowId
+ next={...prefs,[key]:items.map((x,j)=>j===i?port.changeItem(r,action,ref,amount,period):x)}
+ db.runSync('INSERT OR REPLACE INTO preferences VALUES(1,?)',JSON.stringify(next))
+ })
+ setPrefs(next);setRows(read());reset()
+ }catch(e){busy.current=false;notify(e.message)}
+ }
+ return <>
+ {debt&&<Choices items={[[0,'Я должен'],[1,'Мне должны']]} value={dir} onChange={v=>{reset();D(v)}}/>}
+ <Panel><T b>{goal?'Уже накоплено':debt?'Осталось вернуть':plan?'Разовые траты на месяц':'К оплате в этом месяце'}</T>
+ <T size={26} b c={goal||debt&&dir?green:blue}>{money(total)}</T>
+ {plan&&<T>{month}</T>}
+ <T c={muted}>{goal?'Уже накопленное вводите отдельно от денег на картах. Пополнение уменьшит свободный остаток.':debt?'При возврате выберите карту или наличные. Возврат изменит баланс без записи в доходы или расходы.':plan?'Подарки, поездки и покупки. Сумма попадёт в расходы только после оплаты.':'Укажите день месяца. В коротком месяце платёж переносится на последний день. Отмечайте оплату вручную.'}</T>
+ {bill&&Platform.OS==='ios'&&<Button label={prefs.remind?'Отключить напоминания':'Напомнить на следующий день в 09:00'} active={!!prefs.remind} onPress={async()=>{try{
+ if(!prefs.remind&&!(await require('expo-notifications').requestPermissionsAsync()).granted)throw Error('Разрешите уведомления в настройках iPhone')
+ update({remind:!prefs.remind})
+ }catch(e){notify(e.message)}}}/>}
+ </Panel>
+ {visible.map(({r,i})=>{
+ const due=bill?port.cycles(r,day):[],done=bill?!due.length:!!r.paid?.done,saved=port.goalSum(r)
+ return <Panel key={i}><T b size={18} raw>{r.name}</T>
+ <T c={goal||done?green:blue} b size={21}>{money(goal?saved:r.n)}</T>
+ {goal&&!!r.n&&<><Progress motion={motion} value={Math.min(1,saved/r.n)}/><T>{money(r.n)}</T></>}
+ {(bill||plan)&&<T c={muted}>{r.category||'Другое'}</T>}
+ {bill&&due.map(d=><T key={d} c={d<day?red:blue}>{d<day?'Пропущен платёж':'Срок оплаты'} · {d}</T>)}
+ {goal?<Choices items={[['save','Пополнить'],['take','Снять']]} value={pick?.i===i?pick.action:null} onChange={a=>choose(i,a)}/>:done?<T b c={green}>{debt?'Долг возвращён':'Оплачено'}</T>:<Button active label={debt?(dir?'Мне вернули':'Я вернул'):bill?tr('Оплачено')+' · '+due[0]:'Отметить покупку'} onPress={()=>choose(i,'pay',bill?due[0].slice(0,7):'done')}/>}
+ {pick?.i===i&&<><T b>{pick.action==='take'||debt&&dir?'Куда зачислить':'Откуда списать'}</T>
+ <Choices items={cardIds.map(k=>[k,accounts[k]])} value={src} onChange={F}/>
+ {goal&&input('Сумма',sum,S)}
+ <Button active label="Подтвердить" onPress={()=>pay(r,i)}/><Button label="Отмена" onPress={()=>P(null)}/></>}
+ {(!done||bill)&&<Button label="Изменить" onPress={()=>{P(null);I(i);N(r.name);A(r.n?String(r.n/100):'');E(goal?r.extra?String(r.extra/100):'':String(r.extra||''));C(r.category||'Другое');G(Object.keys(groups).find(k=>groups[k].split('|').includes(r.category))||'Дом')}}/>}
+ <Button label="Удалить" onPress={()=>{if(goal&&r.moves?.length&&saved)return notify('Сначала снимите остаток из цели')
+ notify('Удалить?', 'Записи в истории сохранятся',[{text:'Отмена'},{text:'Удалить',onPress:()=>{if(update({[key]:items.filter((_,j)=>j!==i)}))reset()}}])}}/>
+ </Panel>})}
+ <Panel><T size={18} b>{idx<0?'Добавить':'Изменить'}</T>
+ {input(goal?'Цель':debt?'Имя':plan?'Что купить':'Платёж',name,N,false)}
+ {goal&&input('Уже накоплено',extra,E)}
+ {input(goal?'Сумма цели (необязательно)':debt?'Сумма долга':'Сумма',amount,A)}
+ {bill&&input('День месяца',extra,E)}
+ {(bill||plan)&&<><T b>Категория</T><Choices items={Object.keys(groups).map(k=>[k,k])} value={group} onChange={k=>{G(k);C(groups[k].split('|')[0])}}/><Choices items={groups[group].split('|').map(k=>[k,k])} value={cat} onChange={C}/></>}
+ <Button active label="Сохранить" onPress={submit}/>{idx>=0&&<Button label="Отмена" onPress={reset}/>}</Panel>
+ </>
+}
 function Tracker({id,prefs,update,month,motion}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
 
  const key=id===12?'plans'+month:'list'+id
@@ -644,7 +723,7 @@ function Bank({visible,db,read,setRows,accounts,ids}){
  {src>=0&&!preview&&<>
  <Button active disabled={busy} label={busy?'Подождите…':'Сверить выписку PDF'} onPress={()=>run(async()=>{
   const text=await bridge.pick();if(text==null)return
-  const {rows,skipped}=bankTools.pdf(text,rules())
+  const {rows,skipped}=bankTools.pdf(text.replace(/(\d{2}\.\d{2}\.\d{4})[ \t]*\r?\n[ \t]*(?=[А-Яа-я])/g,'$1 '),rules())
   if(!rows.length)return warn('Не нашли операций. Выберите текстовую выписку Kaspi Gold на русском языке.')
   change(null);show({src,list:bankTools.reconcile(rows,read(),src),skipped})
  })}/>
@@ -784,11 +863,11 @@ function AccountFiles({db,read,setRows,src,accounts,balance,prefs,update,adjust}
   }catch(e){Alert.alert(e.message)}
  }}/></>}
  {(stocks||mode==='file')&&!preview&&<>
- <T c={muted}>{stocks?'Тикер · Количество · Цена в ₸. Совпавшие позиции обновятся без списаний со счёта.':'Дата · Сумма в ₸ · Описание · Категория. Расход со знаком минус. Переводы записывайте отдельно.'}</T>
+ <T c={muted}>{stocks?'Tabys Pro · CSV / XLSX. Тикер, количество, цена за акцию. Только ₸, без пересчёта валют. Совпавшие позиции обновятся без списаний со счёта.':'Дата · Сумма в ₸ · Описание · Категория. Расход со знаком минус. Переводы записывайте отдельно.'}</T>
  <Button label="XLSX (первый лист) или CSV (;)" onPress={pick}/>
  {!stocks&&<><T c={muted}>Или вставьте строки из PDF Kaspi с датой, типом операции и суммой.</T>
  <TextInput multiline style={field} value={value} onChangeText={type} maxLength={100000} placeholder="Текст выписки"/>
- <Button label="Разобрать текст" onPress={()=>{try{review(bankTools.pdf(value,rules()))}catch(e){Alert.alert(e.message)}}}/></>}</>}
+ <Button label="Разобрать текст" onPress={()=>{try{review(bankTools.pdf(value.replace(/(\d{2}\.\d{2}\.\d{4})[ \t]*\r?\n[ \t]*(?=[А-Яа-я])/g,'$1 '),rules()))}catch(e){Alert.alert(e.message)}}}/></>}</>}
  {preview&&<>
  <T b>Выбрано {count} · Пропущено {preview.skipped}</T>
  {stocks?<><T b>Стоимость акций</T><T b>{total(current)} → {total(port.mergeStocks(current,preview.rows.filter(r=>r.selected)))}</T><T c={muted}>Снимите отметку, чтобы оставить прежнюю позицию. Деньги на счёте не изменятся.</T></>:<T c={muted}>Нажмите на строку, чтобы изменить выбор. Совпадения с историей исключены.</T>}
@@ -883,6 +962,34 @@ function WalletScreen(){
     const key=d.getFullYear()+'-'+pad(d.getMonth()+1)
     setSelected(key===current?null:key)
   }
+  const [clockDay,setClockDay]=useState(today)
+  useEffect(()=>{
+   const tick=()=>{setClockDay(today());setCurrent(today().slice(0,7))}
+   const timer=setInterval(tick,60000),sub=AppState.addEventListener('change',v=>{if(v==='active')tick()})
+   return ()=>{clearInterval(timer);sub.remove()}
+  },[])
+  const missed=(prefs.list13||[]).flatMap(r=>port.cycles(r,clockDay).filter(d=>d<clockDay).map(d=>({r,d})))
+  const reminderQueue=useRef(Promise.resolve())
+  useEffect(()=>{
+   const items=prefs.list13||[]
+   if(items.some(x=>!x.start)){update({list13:items.map(x=>({...x,start:x.start||clockDay.slice(0,7)}))});return}
+   if(Platform.OS!=='ios'||prefs.remind==null)return
+   reminderQueue.current=reminderQueue.current.then(async()=>{
+    const n=require('expo-notifications')
+    const pending=await n.getAllScheduledNotificationsAsync()
+    for(const x of pending)if(x.identifier.startsWith('saldora-bill-'))await n.cancelScheduledNotificationAsync(x.identifier)
+    if(!prefs.remind)return
+    const dates=new Set(items.flatMap(r=>port.cycles(r,clockDay,12)))
+    let count=0
+    for(const d of [...dates].sort()){
+     const date=new Date(d+'T09:00:00')
+     date.setDate(date.getDate()+1)
+     if(date.getTime()<=Date.now())continue
+     await n.scheduleNotificationAsync({identifier:'saldora-bill-'+d,content:{title:'SALDORA',body:tr('Не отмечена оплата за')+' '+d,sound:'default'},trigger:{type:n.SchedulableTriggerInputTypes.DATE,date}})
+     if(++count>=50)break
+    }
+   }).catch(()=>notify('Не удалось настроить напоминания'))
+  },[prefs.list13,prefs.remind,clockDay])
   function adjust(src,target){
    const diff=target-report(read(),today().slice(0,7),accounts,ids).balances[src]
    if(!diff)return
@@ -909,7 +1016,7 @@ function WalletScreen(){
   function remove(r){
     notify('Удалить запись?',r.category+' · '+money(r.amount),[
       {text:'Отмена',style:'cancel'},{text:'Удалить',style:'destructive',onPress:()=>{
-        try{db.runSync('DELETE FROM entries WHERE id=?',r.id);setRows(list=>list.filter(x=>x.id!==r.id))}
+        try{const next=port.undo(prefs,r.id);db.withTransactionSync(()=>{db.runSync('DELETE FROM entries WHERE id=?',r.id);db.runSync('INSERT OR REPLACE INTO preferences VALUES(1,?)',JSON.stringify(next))});setPrefs(next);setRows(read())}
         catch{notify('Не удалось удалить запись')}
       }}])
   }
@@ -978,6 +1085,8 @@ function WalletScreen(){
   {tab===2&&adding&&<Deposit key="new" commit={commitDeposit} balance={0} cancel={()=>addDep(false)} allowInitial motion={motion}/>}
   {(tab===0||(acct!==null&&!adding))&&hero}
   {tab===0&&<>
+  {missed.length>0&&<Pressable onPress={()=>go(13)}><Panel><T b c={red}>Пропущен платёж</T>{missed.slice(0,3).map(({r,d},i)=><T raw key={i}>{d} · {r.name} · {money(r.n)}</T>)}<T c={blue}>Регулярные платежи</T></Panel></Pressable>}
+  <Pressable onPress={()=>go(10)}><Panel><View style={line}><T b>Накопления</T><T c={green} size={19} b>{money((prefs.list10||[]).reduce((a,r)=>a+port.goalSum(r),0))} ›</T></View></Panel></Pressable>
   <View style={line}>{[...pages.slice(5,7),['Перевод',ArrowRightLeft],pages[7]].map(([s,G],i)=><Tap key={s} style={{alignItems:'center',gap:6,flex:1}} onPress={()=>i===3?go(7):open(['income','expense','transfer'][i])}><Icon icon={G} size={49} color={[green,red,'white',blue][i]} bg={[soft,soft,dark?'#414056':blue,soft][i]}/><T b size={12}>{['Доход','Расход','Перевод','История'][i]}</T></Tap>)}</View>
   {!rows.length&&<Button label="Внести начальный остаток" onPress={()=>open('opening')}/>}
   </>}
@@ -1024,7 +1133,8 @@ function WalletScreen(){
 
 
 
-  {[9,10,11,12,13].includes(tab)&&<Tracker key={tab+'-'+month} id={tab} {...{prefs,update,month,motion}}/>}
+  {[10,11,12,13].includes(tab)&&<Organizer key={tab+'-'+month} id={tab} {...{prefs,update,month,motion,accounts,cardIds,activeCard,db,read,setRows,setPrefs,ids}}/>}
+  {tab===9&&<Tracker key={tab+'-'+month} id={tab} {...{prefs,update,month,motion}}/>}
   <Bank visible={tab===14} {...{db,read,setRows,accounts,ids}}/>
   {tab===14&&<><Backups {...{db,setPrefs,setRows,read}}/>
   <Panel><T b>Язык / Тіл</T><Choices items={[['ru','Русский'],['kk','Қазақша']]} value={prefs.lang||'ru'} onChange={lang=>update({lang})}/></Panel>
@@ -1066,6 +1176,8 @@ export default function App(){return <SafeAreaProvider><ScreenGuard><WalletScree
 
 let kazakh=false
 const kk={
+ 'Сумма цели (необязательно)':'Мақсат сомасы (міндетті емес)','Осталось вернуть':'Қалған қарыз','Разовые траты на месяц':'Айлық бір реттік шығындар','К оплате в этом месяце':'Осы айда төлеу керек','Снять':'Шешу','Я вернул':'Қайтардым','Мне вернули':'Маған қайтарды','Оплачено':'Төленді','Долг возвращён':'Қарыз қайтарылды','Отметить покупку':'Сатып алуды белгілеу','Откуда списать':'Қай шоттан алу керек','Куда зачислить':'Қай шотқа аудару керек','Пропущен платёж':'Төлем мерзімі өтті','Срок оплаты':'Төлеу мерзімі','Не отмечена оплата за':'Төлем белгіленбеді','Напомнить на следующий день в 09:00':'Келесі күні 09:00-де еске салу','Отключить напоминания':'Еске салуды өшіру','В накопления':'Жинаққа','Из накоплений':'Жинақтан','Возврат долга':'Қарыз қайтару',
+ 'Уже накопленное вводите отдельно от денег на картах. Пополнение уменьшит свободный остаток.':'Жинақты картадағы ақшадан бөлек енгізіңіз. Толтырғанда қолжетімді қалдық азаяды.','При возврате выберите карту или наличные. Возврат изменит баланс без записи в доходы или расходы.':'Қайтарғанда картаны немесе қолма-қол ақшаны таңдаңыз. Қалдық өзгереді, кіріс пен шығыс өзгермейді.','Подарки, поездки и покупки. Сумма попадёт в расходы только после оплаты.':'Сыйлықтар, сапарлар мен заттар. Сома төлемнен кейін ғана шығысқа қосылады.','Укажите день месяца. В коротком месяце платёж переносится на последний день. Отмечайте оплату вручную.':'Ай күнін таңдаңыз. Қысқа айда төлем соңғы күнге ауысады. Төлемді қолмен белгілеңіз.',
  "Вставить уведомление Kaspi":"Kaspi хабарламасын қою",
  "Вставьте одну покупку или пополнение без кодов. Проверьте дату операции.":"Бір сатып алу немесе толықтыру мәтінін кодсыз қойыңыз. Операция күнін тексеріңіз.",
  "Запомнить для этого описания":"Осы сипаттама үшін есте сақтау",
