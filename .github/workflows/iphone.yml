@@ -80,6 +80,16 @@ jobs:
           JS
           node - <<'JS'
           const assert=require('node:assert/strict'),p=require('./port'),{report}=require('./ledger')
+          const bill={extra:'31',start:'2028-02'}
+          assert.deepEqual(p.cycles(bill,'2028-03-12'),['2028-02-29','2028-03-31'])
+          const paid=p.changeItem(bill,'pay',101,100,'2028-02')
+          assert.deepEqual(p.cycles(paid,'2028-03-12'),['2028-03-31'])
+          assert.throws(()=>p.changeItem(paid,'pay',102,100,'2028-02'))
+          const goal=p.changeItem({extra:20},'save',103,120)
+          assert.equal(p.goalSum(goal),140)
+          assert.throws(()=>p.changeItem(goal,'take',104,150))
+          assert.equal(p.goalSum(p.undo({list10:[goal]},103).list10[0]),20)
+          assert.equal(p.table([['Price','Ticker','Quantity','Currency'],['25','ABC','4','KZT'],['15','DEF','2','USD']],true).rows.length,1)
           const {zipSync,strToU8}=require('fflate')
           const file=zipSync({'xl/worksheets/sheet1.xml':strToU8('<row><c r="A1"><v>01.12.2026</v></c><c r="B1"><v>-321.45</v></c><c r="C1"><v>Food</v></c></row>')})
           const r=p.table(p.spreadsheet(file)).rows[0]
@@ -139,7 +149,7 @@ jobs:
           const result=require('esbuild').buildSync({
             entryPoints:['../preview/App.js'],write:false,bundle:true,format:'cjs',target:'es2020',
             mainFields:['module','main'],loader:{'.js':'jsx'},minifyWhitespace:true,
-            external:['expo-document-picker','expo-sharing','expo-file-system','react','react-native','expo-sqlite','expo-linear-gradient','react-native-safe-area-context'],
+            external:['expo-notifications','expo-document-picker','expo-sharing','expo-file-system','react','react-native','expo-sqlite','expo-linear-gradient','react-native-safe-area-context'],
             define:{'process.env.NODE_ENV':'"production"'}
           })
           const code=result.outputFiles[0].text
