@@ -2,7 +2,7 @@
   "expo": {
     "name": "SALDORA",
     "slug": "saldora-mobile",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
@@ -18,7 +18,9 @@
       "bundleIdentifier": "app.saldora.mobile"
     },
     "plugins": [
-      "./withBank.js"
-    ]
+      "./withBank.js",
+      "./withQuick.js"
+    ],
+    "scheme": "saldora"
   }
 }
