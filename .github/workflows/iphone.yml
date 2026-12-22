@@ -1,4 +1,4 @@
-name: SALDORA iPhone · Freedom SuperApp
+name: SALDORA iPhone · Bank links
 on:
   workflow_dispatch:
   push:
@@ -22,15 +22,23 @@ jobs:
           node - <<'JS'
           const a=require('node:assert/strict'), app=require('fs').readFileSync('App.js','utf8')
           a.doesNotMatch(app.slice(app.indexOf('function Editor('),app.indexOf('const pages=')),/> +</)
-          const code=app.slice(app.indexOf(' const directFreedom='),app.indexOf(' const card=i=>',app.indexOf(' const directFreedom=')))
-          const urls=[], accounts=['Freedom Bank','Kaspi Gold']
-          const tap=Function('Linking','Platform','prefs','accounts','bankSites','pending',code+';return tap')({openURL:url=>{urls.push(url);return Promise.resolve()}},{OS:'ios'},{},accounts,{'Freedom Bank':'https://bankffin.kz/','Kaspi Gold':'https://kaspi.kz/'},{current:null})
-          tap(0)
-          a.deepEqual(urls,[])
-          tap(0)
-          tap(1)
-          tap(1)
-          a.deepEqual(urls,['bankffinlink://','https://kaspi.kz/'])
+          const code=app.slice(app.indexOf(' const iosBankLinks='),app.indexOf(' const card=i=>',app.indexOf(' const iosBankLinks=')))
+          const sites=Function(app.match(/const bankSites=.*$/m)[0]+';return bankSites')()
+          const accounts=['Freedom Bank','Kaspi Gold','Halyk','БЦК','Forte','Jusan']
+          a.deepEqual(Object.keys(sites).sort(),accounts.slice().sort())
+          const ios=['bankffinlink://','https://kaspi.kz/','https://halyk.go.link/dzXxN','https://bcc-kz.onelink.me/DHqP/4a2103hk','https://forteapp.onelink.me/clGL/lqvuyxon','https://jusan.onelink.me/FCkd/webtoapp']
+          for(const OS of ['ios','android']){
+            const urls=[],chosen=[]
+            let timer
+            const tap=Function('Linking','Platform','accounts','bankSites','pending','choose','setTimeout','clearTimeout',code+';return tap')({openURL:url=>{urls.push(url);return Promise.resolve()}},{OS},accounts,sites,{current:null},i=>chosen.push(i),fn=>timer=fn,()=>{timer=null})
+            tap(0);timer()
+            a.deepEqual(chosen,[0])
+            for(let i=0;i<accounts.length;i++){
+              tap(i);a.equal(urls.length,i);tap(i);a.equal(timer,null)
+            }
+            a.deepEqual(urls,OS==='ios'?ios:accounts.map(bank=>sites[bank]))
+            a.deepEqual(chosen,[0])
+          }
           const plan=Function(app.slice(app.indexOf('function dailyPlan('),app.indexOf('function Deposit('))+';return dailyPlan')()
           const transfer=(day,src=0,dst=2)=>({kind:'transfer',src,dst,day:'2026-12-'+day,amount:1000000})
           const opts={start:2000000,months:2,monthly:0,rate:1200,compound:true,rows:[transfer('01'),transfer('10'),transfer('11',0,3)],account:2,date:'2026-12-01',asOf:'2026-12-10'}
