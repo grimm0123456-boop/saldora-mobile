@@ -1,4 +1,4 @@
-name: SALDORA iPhone · Bank links
+name: SALDORA iPhone · Import review
 on:
   workflow_dispatch:
   push:
@@ -86,6 +86,16 @@ jobs:
           assert.equal(r.amount,32145)
           assert.equal(r.kind,'expense')
           assert.equal(p.table([['ABC','2','1,2']],true).rows[0].n,240)
+          const saved={'expense|magnum':'Кафе'}
+          const notification='Покупка: 1 250 ₸ Magnum'
+          const dayTest='2026-12-21'
+          assert.equal(p.message(notification,dayTest).rows[0].amount,125000)
+          assert.equal(p.message(notification,dayTest,saved).rows[0].category,'Кафе')
+          assert.equal(p.table([[dayTest,'-1250','Magnum']],false,saved).rows[0].category,'Кафе')
+          assert.throws(()=>p.message(notification+' Баланс: 5 ₸ Код: 1234',dayTest))
+          assert.throws(()=>p.message(notification,'2026-02-30'))
+          assert.throws(()=>p.message('Перевод: 120 ₸',dayTest))
+          assert.deepEqual(p.mergeStocks([{name:'abc',n:100},{name:'DEF',n:20}],[{name:'ABC',n:240,selected:true}]),[{name:'ABC',n:240},{name:'DEF',n:20}])
           const x=report([{...r,src:0,kind:'up'},{...r,src:0,kind:'down',amount:100}],'2026-12')
           assert.deepEqual([x.balances[0],x.income,x.expense],[32045,0,0])
           const data=JSON.parse(p.backup({getAllSync:()=>[]}))
