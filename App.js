@@ -717,8 +717,13 @@ function Backups({db,read,setRows,setPrefs}){
 function AccountFiles({db,read,setRows,src,accounts,balance,prefs,update,adjust}){
  const {field,muted,green,red}=usePalette()
  const [mode,set]=useState(''),[value,type]=useState(''),[preview,show]=useState(null)
+ const [editing,edit]=useState(-1),[group,setGroup]=useState('Еда'),[day,date]=useState(today())
+ const rules=()=>Object.fromEntries(db.getAllSync('SELECT * FROM bank_rules').map(x=>[x.name,x.category]))
+ const patch=(i,delta)=>show({...preview,rows:preview.rows.map((r,j)=>i===j?{...r,...delta}:r)})
+ const current=prefs.list9||[]
+ const total=list=>money(list.reduce((n,r)=>n+r.n,0))
  const stocks=mode==='stocks'
- function change(m){set(m===mode?'':m);show(null);type('')}
+ function change(m){edit(-1);date(today());set(m===mode?'':m);show(null);type('')}
  function review(data){
   if(!data.rows.length||data.rows.length>500)throw Error('Нужно от 1 до 500 распознанных строк. Проверьте формат.')
   const rows=stocks?data.rows.map(r=>({...r,selected:true})):bankTools.reconcile(data.rows,read(),src)
@@ -732,21 +737,20 @@ function AccountFiles({db,read,setRows,src,accounts,balance,prefs,update,adjust}
    if(f.name.endsWith('.xlsx'))rows=port.spreadsheet(await f.file.bytes())
    else if(f.name.endsWith('.csv'))rows=(await f.file.text()).replace(/^\uFEFF/,'').split(/\r?\n/).map(s=>s.split(';'))
    else throw Error('Выберите XLSX или CSV')
-   review(port.table(rows,stocks))
+   review(port.table(rows,stocks,rules()))
   }catch(e){Alert.alert('Проверьте выписку',e.message)}
  }
  function apply(){
   try{
    const chosen=preview.rows.filter(r=>r.selected)
    if(stocks){
-    const map=new Map((prefs.list9||[]).map(r=>[r.name.toUpperCase(),r]))
-    for(const {selected,...r} of chosen)map.set(r.name,r)
-    if(!update({list9:[...map.values()]}))return
+    if(!update({list9:port.mergeStocks(current,chosen)}))return
    }else{
     db.withTransactionSync(()=>{
      const fresh=bankTools.reconcile(preview.rows,read(),src)
      if(fresh.some((r,i)=>preview.rows[i].selected&&r.match))throw Error('История изменилась. Загрузите выписку ещё раз.')
      report([...read(),...chosen.map(r=>({...r,src}))],today().slice(0,7),accounts)
+     for(const r of chosen)if(r.remember&&r.note.trim())db.runSync('INSERT OR REPLACE INTO bank_rules VALUES(?,?)',bankTools.merchant(r),r.category)
      for(const r of chosen)db.runSync('INSERT INTO entries(day,kind,src,amount,category,note) VALUES(?,?,?,?,?,?)',r.day,r.kind,src,r.amount,r.category,r.note)
     })
     setRows(read())
@@ -758,6 +762,13 @@ function AccountFiles({db,read,setRows,src,accounts,balance,prefs,update,adjust}
  return <Panel><T b size={17}>{accounts[src]} · {money(balance(src))}</T>
  <Button label="Сверить остаток" active={mode==='edit'} onPress={()=>change('edit')}/>
  <Button label="Импорт операций" active={mode==='file'} onPress={()=>change('file')}/>
+ {accounts[src]==='Kaspi Gold'&&<Button label="Вставить уведомление Kaspi" active={mode==='notice'} onPress={()=>change('notice')}/>}
+ {mode==='notice'&&!preview&&<>
+ <T c={muted}>Вставьте одну покупку или пополнение без кодов. Проверьте дату операции.</T>
+ <TextInput style={field} value={day} maxLength={10} onChangeText={date} placeholder="ГГГГ-ММ-ДД"/>
+ <TextInput multiline style={field} value={value} onChangeText={type} maxLength={500} placeholder="Покупка: 1 250 ₸ Magnum"/>
+ <Button active label="Разобрать текст" onPress={()=>{try{review(port.message(value,day,rules()))}catch(e){Alert.alert(e.message)}}}/>
+ </>}
  {src===3&&<Button label="Загрузить акции" active={stocks} onPress={()=>change('stocks')}/>}
  {mode==='edit'&&<>
  <T c={muted}>Введите фактический остаток в ₸. Разница попадёт в историю за сегодня отдельно от доходов и расходов.</T>
@@ -777,13 +788,24 @@ function AccountFiles({db,read,setRows,src,accounts,balance,prefs,update,adjust}
  <Button label="XLSX (первый лист) или CSV (;)" onPress={pick}/>
  {!stocks&&<><T c={muted}>Или вставьте строки из PDF Kaspi с датой, типом операции и суммой.</T>
  <TextInput multiline style={field} value={value} onChangeText={type} maxLength={100000} placeholder="Текст выписки"/>
- <Button label="Разобрать текст" onPress={()=>{try{review(bankTools.pdf(value))}catch(e){Alert.alert(e.message)}}}/></>}</>}
+ <Button label="Разобрать текст" onPress={()=>{try{review(bankTools.pdf(value,rules()))}catch(e){Alert.alert(e.message)}}}/></>}</>}
  {preview&&<>
  <T b>Выбрано {count} · Пропущено {preview.skipped}</T>
- <T c={muted}>Нажмите на строку, чтобы изменить выбор. Совпадения с историей исключены.</T>
- {preview.rows.map((r,i)=><Pressable key={i} disabled={!!r.match} onPress={()=>show({...preview,rows:preview.rows.map((v,j)=>j===i?{...v,selected:!v.selected}:v)})} style={{paddingVertical:7}}>
+ {stocks?<><T b>Стоимость акций</T><T b>{total(current)} → {total(port.mergeStocks(current,preview.rows.filter(r=>r.selected)))}</T><T c={muted}>Снимите отметку, чтобы оставить прежнюю позицию. Деньги на счёте не изменятся.</T></>:<T c={muted}>Нажмите на строку, чтобы изменить выбор. Совпадения с историей исключены.</T>}
+ {preview.rows.map((r,i)=><View key={i}><Pressable disabled={!!r.match} onPress={()=>show({...preview,rows:preview.rows.map((v,j)=>j===i?{...v,selected:!v.selected}:v)})} style={{paddingVertical:7}}>
  <T b>{r.match?'Уже есть':r.selected?'✓':'○'} {stocks?r.name+' × '+r.count:r.day+' · '+r.category}</T>
- <T c={stocks?muted:r.kind==='income'?green:red}>{stocks?money(r.n):(r.kind==='income'?'+':'−')+money(r.amount)+' '+r.note}</T></Pressable>)}
+ <T c={stocks?muted:r.kind==='income'?green:red}>{stocks?money(current.find(x=>x.name.toUpperCase()===r.name)?.n??0)+' → '+money(r.n):(r.kind==='income'?'+':'−')+money(r.amount)+' '+r.note}</T></Pressable>
+ {!stocks&&r.selected&&<>
+ <Button label={editing===i?'Готово':'Изменить категорию'} onPress={()=>{
+  setGroup(Object.keys(groups).find(k=>groups[k].split('|').includes(r.category))||'Еда');edit(editing===i?-1:i)
+ }}/>
+ {editing===i&&<>
+ {r.kind==='expense'&&<Choices items={Object.keys(groups).map(k=>[k,k])} value={group} onChange={setGroup}/>}
+ <Choices items={(r.kind==='expense'?groups[group].split('|'):categories.income).map(k=>[k,k])} value={r.category} onChange={category=>patch(i,{category})}/>
+ {!!r.note.trim()&&!/^(покупка|оплата|платеж|платёж|пополнение|зачисление)$/i.test(r.note)&&<View style={line}><T style={{flex:1}}>Запомнить для этого описания</T><Switch value={!!r.remember} onValueChange={remember=>patch(i,{remember})}/></View>}
+ </>}
+ </>}
+ </View>)}
  <Button active label={'Сохранить · '+count} disabled={!count} onPress={apply}/><Button label="Отмена" onPress={()=>change(mode)}/></>}
  </Panel>
 }
@@ -1044,6 +1066,11 @@ export default function App(){return <SafeAreaProvider><ScreenGuard><WalletScree
 
 let kazakh=false
 const kk={
+ "Вставить уведомление Kaspi":"Kaspi хабарламасын қою",
+ "Вставьте одну покупку или пополнение без кодов. Проверьте дату операции.":"Бір сатып алу немесе толықтыру мәтінін кодсыз қойыңыз. Операция күнін тексеріңіз.",
+ "Запомнить для этого описания":"Осы сипаттама үшін есте сақтау",
+ "Изменить категорию":"Санатты өзгерту",
+ "Снимите отметку, чтобы оставить прежнюю позицию. Деньги на счёте не изменятся.":"Бұрынғы позицияны қалдыру үшін белгіні алып тастаңыз. Шоттағы ақша өзгермейді.",
  'Куда поступили проценты':'Пайыз қайда түсті','Фактически за этот месяц':'Осы айдағы нақты сома','Выплачено процентов':'Төленген пайыз','Выплаты за всё время':'Барлық төлемдер','На депозит':'Депозитке','На карту':'Картаға','Ожидается ещё':'Тағы күтіледі','Ещё пополнить':'Қосымша салым','Ожидаемые проценты':'Күтілетін пайыз','Ручной прогноз':'Қолмен түзетілген болжам','Ещё пополнить, ₸':'Қосымша салым, ₸','Ожидаемые проценты, ₸':'Күтілетін пайыз, ₸','Сохранить прогноз':'Болжамды сақтау','Вернуть расчёт по условиям':'Шарт бойынша есептеуге оралу','Изменить прогноз':'Болжамды өзгерту','Пустое поле — расчёт по условиям. Введите 0, если взноса или выплаты не будет.':'Бос өріс шарт бойынша есептеледі. Салым немесе төлем болмаса, 0 енгізіңіз.','Запишите выплату один раз, когда банк зачислит деньги. Прогноз не меняет баланс.':'Банк ақша аударғанда төлемді бір рет енгізіңіз. Болжам қалдықты өзгертпейді.','Проверьте, установлен ли Freedom SuperApp на iPhone.':'iPhone құрылғысында Freedom SuperApp орнатылғанын тексеріңіз.','Двойное нажатие · открыть приложение банка':'Екі рет басу · банк қолданбасын ашу',
 "Проценты за текущий месяц":"Осы айдың сыйақысы","По сегодня включительно":"Бүгінгі күнді қоса","Прогноз к концу месяца":"Ай соңына болжам","После выплаты считаем с":"Төлемнен кейінгі есептің басталуы","Оценка по остатку на конец дня, 365 или 366 дней в году. Первый месяц — текущий. Плановые взносы в конце месяца. Записанные проценты закрывают дни до даты выплаты. Баланс меняют только операции.":"Күн соңындағы қалдық бойынша есеп, жылына 365 немесе 366 күн. Алғашқы ай — осы ай. Жоспарлы жарна ай соңында қосылады. Жазылған сыйақы төлем күніне дейінгі күндерді қамтиды. Балансты тек операциялар өзгертеді.","Не удалось открыть экран":"Экранды ашу мүмкін болмады","На главную":"Басты бетке",
 "Изменить товары можно в разделе «Расходы»":"Тауарларды «Шығындар» бөлімінде өзгертуге болады","Режим ·":"Режим ·","Открыт":"Ашылған күні","В конце месяца по":"Ай соңында","Сейчас":"Қазір","Пополнения":"Толықтырулар","Проценты  +":"Сыйақы  +","Накоплено":"Жиналды","Каждый месяц, день":"Ай сайынғы күн","Возможно, уже есть ·":"Бұрын жазылған болуы мүмкін ·","На проверке ·":"Тексерілуде ·","Пропущено строк с датой:":"Күні бар өткізіп жіберілген жолдар саны:","Сравнение с":"Салыстыру кезеңі",
