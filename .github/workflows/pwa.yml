@@ -1,0 +1,45 @@
+name: SALDORA PWA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['web/**', '*.js', '.github/workflows/pwa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: saldora-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --legacy-peer-deps --no-audit --no-fund
+      - run: node build.cjs
+      - run: |
+          python3 -m http.server 8080 --directory dist &
+          node test.cjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+  deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deploy
