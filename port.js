@@ -55,7 +55,7 @@ function spreadsheet(bytes){
   return row
  })
 }
-function table(rows,stocks){
+function table(rows,stocks,saved={}){
  const list=[];let skipped=0
  for(let [a='',b='',c='',d=''] of rows){
   a=a.trim();b=b.trim();c=c.trim();d=d.trim();if(!a||/^(дата|тикер|date|ticker)$/i.test(a))continue
@@ -68,10 +68,22 @@ function table(rows,stocks){
    const day=/^\d{5}$/.test(a)?new Date((+a-25569)*86400000).toISOString().slice(0,10):a.replace(/^(\d\d)\.(\d\d)\.(\d{4})$/,'$3-$2-$1')
    if(!validDay(day)||/[^₸]*[€$£¥]|USD|EUR|RUB/i.test(b)||/перевод|transfer/i.test(c+' '+d))throw Error()
    const r={day,kind:/^[-−]/.test(b)?'expense':'income',amount:parseAmount(b.replace(/^[-+−]/,'')),note:c.slice(0,140)}
-   list.push({...r,category:d||bank.classify(r)})
+   list.push({...r,category:d||bank.classify(r,saved)})
   }catch{skipped++}
  }
  if(list.length>500)throw Error('Разделите файл по 500 строк')
  return {rows:list,skipped}
 }
-module.exports={backup,check,restore,spreadsheet,table}
+function message(text,day,saved={}){
+ if(!validDay(day))throw Error('Проверьте дату в формате ГГГГ-ММ-ДД')
+ if(text.length>500||/код|парол|otp|pin|cvv|cvc|пин|перевод|отмен|отказ|подтверд/i.test(text))throw Error('Вставьте только текст одной покупки или пополнения без кодов.')
+ const r=bank.parse(text,day,saved)
+ if(!r)throw Error('Не удалось распознать одну операцию в тенге. Проверьте текст.')
+ return {rows:[r],skipped:0}
+}
+function mergeStocks(current,chosen){
+ const map=new Map(current.map(r=>[r.name.toUpperCase(),r]))
+ for(const {selected,...r} of chosen)map.set(r.name,r)
+ return [...map.values()]
+}
+module.exports={message,mergeStocks,backup,check,restore,spreadsheet,table}
