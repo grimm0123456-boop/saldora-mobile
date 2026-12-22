@@ -1101,6 +1101,8 @@ function WalletScreen(){
       }}])
   }
 
+  const [pendingBank,setPendingBank]=useState(null)
+  const [cardError,setCardError]=useState('')
   const [reduced,R]=useState(false),[width,W]=useState(320),[showAdd,setShowAdd]=useState(false)
   const motion=!reduced&&prefs.motion!==false
   const anim=useRef(new Animated.Value(1)).current
@@ -1119,7 +1121,7 @@ function WalletScreen(){
     const a=Animated.timing(anim,{toValue:1,duration:290,useNativeDriver:true})
     a.start();return ()=>a.stop()
   },[tab,month,motion,weekly,offset])
-  function go(i){addDep(false);setTab(i);setShowAdd(false);scroll.current?.scrollTo({y:0,animated:false})}
+  function go(i){setPendingBank(null);setCardError("");addDep(false);setTab(i);setShowAdd(false);scroll.current?.scrollTo({y:0,animated:false})}
   const walletIds=accounts.map((_,i)=>i).filter(i=>i<=1||(i>=4&&!ids.includes(i)))
   const hiddenWallet=prefs.hiddenWallet||[]
   const cardIds=walletIds.filter(i=>i<=1||!hiddenWallet.includes(i))
@@ -1177,7 +1179,18 @@ function WalletScreen(){
     </View>
    })}</Panel>}
    <Panel><T b size={18}>Добавить отдельную карту</T><T c={muted}>Новый счёт начнёт с нуля.</T>
-   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><Tap key={b} style={line} onPress={()=>notify('Добавить отдельную карту?',b+' · Новый счёт начнёт с 0 ₸. Остальные карты сохранятся.',[{text:'Отмена',style:'cancel'},{text:'Добавить',onPress:()=>{if(update({activeCard:accounts.length,[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)}}])}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>)}</Panel></>
+   {Object.keys(banks).slice(1,-3).filter(b=>!accounts.includes(b)).map(b=><View key={b}>
+    <Tap style={line} onPress={()=>{setCardError('');setPendingBank(pendingBank===b?null:b)}}><LinearGradient colors={banks[b]} style={{width:57,height:39,borderRadius:9}}/><T b style={{flex:1}}>{b}</T><Plus size={21} color={blue}/></Tap>
+    {pendingBank===b&&<View style={{backgroundColor:soft,borderRadius:16,padding:12,gap:10}}>
+     <T b>{b} · 0 ₸</T><T>Карта появится в кошельке. Остальные счета и их история сохранятся.</T>
+     <Button active label="Добавить карту" onPress={()=>{
+      if(update({activeCard:accounts.length,[prefs.slots?"slots":"cards"]:[...slots,b]}))go(1)
+      else setCardError('Карта не сохранена. Проверьте свободное место и закройте другие окна SALDORA.')
+     }}/>
+     {!!cardError&&<T c={red}>{cardError}</T>}
+     <Button label="Отмена" onPress={()=>setPendingBank(null)}/>
+    </View>}
+   </View>)}</Panel></>
   const hero=<LinearGradient colors={gradient} start={{x:0,y:0}} end={{x:1,y:1}} style={{padding:20,borderRadius:radius,overflow:'hidden',gap:7}}>
     {Array.from({length:10},(_,i)=><View key={i} pointerEvents="none" style={{position:'absolute',right:-145+i*10,top:-128+i*5,width:226,height:226,borderRadius:113,borderWidth:1.3,borderColor:'#D7C5FF58'}}/>)}
     <T c="#EFEAFF">{acct!==null?tab===2?'На депозите сейчас':'Свободно у брокера':'Доступно сейчас'}</T>
@@ -1225,7 +1238,7 @@ function WalletScreen(){
   {!rows.length&&<Button label="Внести начальный остаток" onPress={()=>open('opening')}/>}
   </>}
   {(tab===0||tab===1)&&<>
-  <View style={line}><T b size={19}>Кошелёк</T><Button label={tab?(showAdd?'Закрыть':'Карты и счета'):'Все счета ›'} onPress={()=>tab?setShowAdd(!showAdd):go(1)}/></View>
+  <View style={line}><T b size={19}>Кошелёк</T><Button label={tab?(showAdd?'Закрыть':'Карты и счета'):'Все счета ›'} onPress={()=>tab?(setPendingBank(null),setCardError(""),setShowAdd(!showAdd)):go(1)}/></View>
  {fix&&<Button active label="Оставить одну Kaspi Gold с историей" onPress={()=>{const patch=relabel(prefs,read());if(patch)update(patch)}}/>}
   {tab===1&&showAdd&&addCardPanel}
   <Deck key={tab+'-'+activeCard} {...{prefs,cardIds,activeCard,accounts,balance,width,update,motion,scroll}}/>
