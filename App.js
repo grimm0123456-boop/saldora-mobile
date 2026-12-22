@@ -99,7 +99,29 @@ function Choices({items,value,onChange}) {
   return <View style={{flexDirection:'row',flexWrap:'wrap',gap:7}}>{items.map(([key,name])=>
     <Button key={key} label={name} active={key===value} onPress={()=>onChange(key)}/>)}</View>
 }
-function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
+function splitQuick(raw){
+ const s=raw.trim().replace(/[\u00a0\u202f]/g,' ')
+ const match=s.match(/^(\d+(?: \d{3})*(?:[.,]\d{1,2})?)\s*₸?(?:\s+(.+)|$)/)
+ const end=match?null:s.match(/^(.+?)\s+(\d+(?: \d{3})*(?:[.,]\d{1,2})?)\s*₸?$/)
+ const label=(match?match[2]||'':end?end[1]:s).trim()
+ const value=match?match[1]:end?end[2]:''
+ if(value&&/(?:^|\s)[+-]?\d+(?:[.,]\d+)?(?:\s|$)/.test(label))return {label:s,value:''}
+ return {label,value}
+}
+function quickKey(s){return String(s||'').toLowerCase().replace(/ё/g,'е').replace(/[^a-zа-яәғқңөұүһі0-9]+/g,' ').trim()}
+const quickRules={
+ income:[['Зарплата','зарплата|зп|аванс|жалақы|айлық'],['Подработка','подработка|фриланс|қосымша жұмыс'],['Подарок','подарок|сыйлық'],['Проценты','проценты|сыйақы']],
+ expense:[['Сигареты','сигареты|сигарета|темекі|табак'],['Автобус и метро','автобус|метро|onay|оңай|проезд'],['Доставка еды','доставка еды|яндекс еда|wolt|glovo'],['Такси','такси|яндекс|yandex go|indrive'],['Кофе','кофе|капучино|латте|кофехана'],['Фастфуд','шаурма|донер|бургер|пицца|kfc'],['Развлечения','компьютерный клуб|компьютер клубы|компы|киберклуб'],['Продукты','продукты|magnum|магнум|хлеб|молоко|нан|сүт|азық түлік'],['Аптека','аптека|дәріхана|лекарства'],['Бензин','бензин|азс|заправка'],['Кафе','кафе|обед|түскі ас'],['Кино','кино|кинотеатр'],['Мобильная связь','beeline|tele2|activ'],['Аренда','аренда|пәтерақы']]
+}
+function suggestQuick(kind,label,history){
+ const key=quickKey(label)
+ if(!key)return ''
+ const known=history.find(r=>r.kind===kind&&r.category&&quickKey(r.product||(!r.items?.length?r.note:''))===key)
+ if(known)return known.category
+ return quickRules[kind]?.find(([,words])=>words.split('|').some(w=>(' '+key+' ').includes(' '+w+' ')))?.[0]||''
+}
+
+function Editor({history,cardIds,previous,close,save,initial,accounts,motion}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
 
   const [kind,setKind]=useState(initial.kind)
   const [src,setSrc]=useState(initial.src),[dst,setDst]=useState(initial.dst)
@@ -128,6 +150,44 @@ function Editor({previous,close,save,initial,accounts,motion}){ const {ink,muted
 
       save({existing:initial.existing,id:initial.id,items,kind,src,dst:kind==='transfer'?dst:initial.payout!=null&&src!==initial.payout?initial.payout:null,amount,day,category:items?(items.length===1?items[0].category:"Разные покупки"):category||categories[kind]?.[0]||kinds[kind],note:note.trim()})
     } catch(e){setError(e.message)}
+  }
+  const [fast,F]=useState(!!initial.fast),[raw,R]=useState(''),[manual,M]=useState(false)
+  function readQuick(text,k=kind){
+    const {value:v,label}=splitQuick(text)
+    R(text);setValue(v);setKind(k);setError('')
+    setProduct(k==='expense'?label:'');setNote(k==='income'?label:'')
+    if(!manual||k!==kind||quickKey(label)!==quickKey(splitQuick(raw).label)){
+      M(false);setCategory(suggestQuick(k,label,history))
+    }
+  }
+  if(fast){
+    let n=0
+    try{n=parseAmount(value)}catch{}
+    const pick=c=>{M(true);setCategory(c)}
+    return <Modal visible animationType={motion?"slide":"none"} onRequestClose={close}>
+     <SafeAreaView style={{flex:1,backgroundColor:paper}}>
+      <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
+       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:13}}>
+        <View style={line}><T b size={21}>Быстрый ввод</T><Button label="Закрыть" onPress={close}/></View>
+        <Choices items={[['expense','Расход'],['income','Доход']]} value={kind} onChange={k=>readQuick(raw,k)}/>
+        <TextInput autoFocus accessibilityLabel={tr('Укажите сумму и название')} style={field} value={raw} onChangeText={t=>readQuick(t)} maxLength={90} placeholder={tr("Например, кофе 950")} placeholderTextColor={muted}/>
+        <View style={{backgroundColor:soft,borderRadius:20,padding:15,gap:5}}>
+         <T b size={n?26:15} c={n?(kind==='expense'?red:green):muted}>{n?(kind==='expense'?'−':'+')+money(n):'Укажите сумму и название'}</T>
+         <T b>{accounts[src]}</T>
+         {!!category&&<T>{category}</T>}
+        </View>
+        <Button active label="Сохранить" disabled={!n||!category} onPress={submit}/>
+        {!!error&&<T c={red}>{error}</T>}
+        <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:6}}>
+         <Choices items={options.filter(([i])=>cardIds.includes(i))} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/>
+        </ScrollView>
+        {!!category&&!manual&&<T size={13} c={muted}>Подсказка по названию и истории</T>}
+        {kind==='expense'?<ExpensePicker value={category} select={pick} previous={previous}/>:<Choices items={categories.income.map(c=>[c,c])} value={category} onChange={pick}/>}
+        <Button label="Полная форма" onPress={()=>F(false)}/>
+       </ScrollView>
+      </KeyboardAvoidingView>
+     </SafeAreaView>
+    </Modal>
   }
   return <Modal visible animationType={motion?"slide":"none"} onRequestClose={close}>
     <SafeAreaView style={{flex:1,backgroundColor:paper}}>
@@ -1087,6 +1147,7 @@ function WalletScreen(){
   {tab===0&&<>
   {missed.length>0&&<Pressable onPress={()=>go(13)}><Panel><T b c={red}>Пропущен платёж</T>{missed.slice(0,3).map(({r,d},i)=><T raw key={i}>{d} · {r.name} · {money(r.n)}</T>)}<T c={blue}>Регулярные платежи</T></Panel></Pressable>}
   <Pressable onPress={()=>go(10)}><Panel><View style={line}><T b>Накопления</T><T c={green} size={19} b>{money((prefs.list10||[]).reduce((a,r)=>a+port.goalSum(r),0))} ›</T></View></Panel></Pressable>
+  <Button active label="Быстрый ввод" onPress={()=>{lock.current=false;setEdit({kind:'expense',src:activeCard,dst:activeCard===1?0:1,fast:true})}}/>
   <View style={line}>{[...pages.slice(5,7),['Перевод',ArrowRightLeft],pages[7]].map(([s,G],i)=><Tap key={s} style={{alignItems:'center',gap:6,flex:1}} onPress={()=>i===3?go(7):open(['income','expense','transfer'][i])}><Icon icon={G} size={49} color={[green,red,'white',blue][i]} bg={[soft,soft,dark?'#414056':blue,soft][i]}/><T b size={12}>{['Доход','Расход','Перевод','История'][i]}</T></Tap>)}</View>
   {!rows.length&&<Button label="Внести начальный остаток" onPress={()=>open('opening')}/>}
   </>}
@@ -1169,13 +1230,14 @@ function WalletScreen(){
   <View style={{...line,gap:0,paddingVertical:8}}>
   {pages.slice(0,5).map(([s,G],i)=>{const active=i===Math.min(tab,4);return <Tap key={s} onPress={()=>go(i)} style={{flex:1,alignItems:'center',gap:4}}><Icon size={36} icon={G} bg={active?blue:'transparent'} color={active?(dark?'#101020':'white'):muted}/><T size={11} b c={active?blue:muted}>{s}</T></Tap>})}
   </View></SafeAreaView>
-  {edit&&<Editor previous={detailed.filter(r=>r.kind==='expense').map(r=>r.category)} accounts={accounts} motion={motion} initial={edit} close={()=>setEdit(null)} save={save}/>}
+  {edit&&<Editor history={detailed} cardIds={cardIds} previous={detailed.filter(r=>r.kind==='expense').map(r=>r.category)} accounts={accounts} motion={motion} initial={edit} close={()=>setEdit(null)} save={save}/>}
   </SafeAreaView></Palette.Provider>
 }
 export default function App(){return <SafeAreaProvider><ScreenGuard><WalletScreen/></ScreenGuard></SafeAreaProvider>}
 
 let kazakh=false
 const kk={
+ 'Быстрый ввод':'Жылдам енгізу','Например, кофе 950':'Мысалы, кофе 950','Полная форма':'Толық нысан','Укажите сумму и название':'Сома мен атауды енгізіңіз','Подсказка по названию и истории':'Атау мен тарих бойынша ұсыныс',
  'Сумма цели (необязательно)':'Мақсат сомасы (міндетті емес)','Осталось вернуть':'Қалған қарыз','Разовые траты на месяц':'Айлық бір реттік шығындар','К оплате в этом месяце':'Осы айда төлеу керек','Снять':'Шешу','Я вернул':'Қайтардым','Мне вернули':'Маған қайтарды','Оплачено':'Төленді','Долг возвращён':'Қарыз қайтарылды','Отметить покупку':'Сатып алуды белгілеу','Откуда списать':'Қай шоттан алу керек','Куда зачислить':'Қай шотқа аудару керек','Пропущен платёж':'Төлем мерзімі өтті','Срок оплаты':'Төлеу мерзімі','Не отмечена оплата за':'Төлем белгіленбеді','Напомнить на следующий день в 09:00':'Келесі күні 09:00-де еске салу','Отключить напоминания':'Еске салуды өшіру','В накопления':'Жинаққа','Из накоплений':'Жинақтан','Возврат долга':'Қарыз қайтару',
  'Уже накопленное вводите отдельно от денег на картах. Пополнение уменьшит свободный остаток.':'Жинақты картадағы ақшадан бөлек енгізіңіз. Толтырғанда қолжетімді қалдық азаяды.','При возврате выберите карту или наличные. Возврат изменит баланс без записи в доходы или расходы.':'Қайтарғанда картаны немесе қолма-қол ақшаны таңдаңыз. Қалдық өзгереді, кіріс пен шығыс өзгермейді.','Подарки, поездки и покупки. Сумма попадёт в расходы только после оплаты.':'Сыйлықтар, сапарлар мен заттар. Сома төлемнен кейін ғана шығысқа қосылады.','Укажите день месяца. В коротком месяце платёж переносится на последний день. Отмечайте оплату вручную.':'Ай күнін таңдаңыз. Қысқа айда төлем соңғы күнге ауысады. Төлемді қолмен белгілеңіз.',
  "Вставить уведомление Kaspi":"Kaspi хабарламасын қою",
