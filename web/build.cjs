@@ -29,7 +29,10 @@ app=app.replace('NativeModules,View','View').replace('TextInput,Alert,','TextInp
    return ()=>document.removeEventListener('visibilitychange',resume)
  },[prefs.webQuick,tab,edit])
  async function testQuick(){`)
+app=app.replace('  const [current,setCurrent]', '  const wifi=useWifi(db,read,setRows,setPrefs)\n  const [current,setCurrent]')
+ .replace('<Backups {...',`<Panel><T b>Домашний Wi-Fi</T><T>{wifi.status}</T><T>Новые расходы и доходы по Kaspi, Freedom и наличным. Изменения и удаления остаются на устройстве. После отключения новые записи ждут повторного подключения.</T><Button active={wifi.active} label={wifi.active?'Отключить':'Подключить ноутбук'} onPress={wifi.setup}/></Panel><Backups {...`)
 app+=`
+import {useWifi} from './wifi'
 import {createRoot} from 'react-dom/client'
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')
 window.initSqlJs().then(sql=>{
