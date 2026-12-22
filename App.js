@@ -113,11 +113,18 @@ const quickRules={
  income:[['Зарплата','зарплата|зп|аванс|жалақы|айлық'],['Подработка','подработка|фриланс|қосымша жұмыс'],['Подарок','подарок|сыйлық'],['Проценты','проценты|сыйақы']],
  expense:[['Сигареты','сигареты|сигарета|темекі|табак'],['Автобус и метро','автобус|метро|onay|оңай|проезд'],['Доставка еды','доставка еды|яндекс еда|wolt|glovo'],['Такси','такси|яндекс|yandex go|indrive'],['Кофе','кофе|капучино|латте|кофехана'],['Фастфуд','шаурма|донер|бургер|пицца|kfc'],['Развлечения','компьютерный клуб|компьютер клубы|компы|киберклуб'],['Продукты','продукты|magnum|магнум|хлеб|молоко|нан|сүт|азық түлік'],['Аптека','аптека|дәріхана|лекарства'],['Бензин','бензин|азс|заправка'],['Кафе','кафе|обед|түскі ас'],['Кино','кино|кинотеатр'],['Мобильная связь','beeline|tele2|activ'],['Аренда','аренда|пәтерақы']]
 }
-function suggestQuick(kind,label,history){
+function quickMatches(kind,label,list,translate=x=>x){
+ const key=quickKey(label)
+ if(!key)return []
+ return list.filter(c=>[c,translate(c),...(quickRules[kind]?.find(r=>r[0]===c)?.[1]||'').split('|')].some(v=>quickKey(v).includes(key)))
+}
+function suggestQuick(kind,label,history,list=[],translate=x=>x){
  const key=quickKey(label)
  if(!key)return ''
  const known=history.find(r=>r.kind===kind&&r.category&&quickKey(r.product||(!r.items?.length?r.note:''))===key)
  if(known)return known.category
+ const exact=list.find(c=>quickKey(c)===key||quickKey(translate(c))===key)
+ if(exact)return exact
  return quickRules[kind]?.find(([,words])=>words.split('|').some(w=>(' '+key+' ').includes(' '+w+' ')))?.[0]||''
 }
 
@@ -152,18 +159,24 @@ function Editor({history,cardIds,previous,close,save,initial,accounts,motion}){ 
     } catch(e){setError(e.message)}
   }
   const [fast,F]=useState(!!initial.fast),[raw,R]=useState(''),[manual,M]=useState(false)
+  const [search,findCategory]=useState('')
+  const allFor=k=>[...new Set([...categories[k],...history.filter(r=>r.kind===k).map(r=>r.category).filter(Boolean)])]
   function readQuick(text,k=kind){
+    findCategory('')
     const {value:v,label}=splitQuick(text)
     R(text);setValue(v);setKind(k);setError('')
     setProduct(k==='expense'?label:'');setNote(k==='income'?label:'')
-    if(!manual||k!==kind||quickKey(label)!==quickKey(splitQuick(raw).label)){
-      M(false);setCategory(suggestQuick(k,label,history))
+    if(!manual||k!==kind||!text.trim()){
+      M(false);setCategory(suggestQuick(k,label,history,allFor(k),tr))
     }
   }
   if(fast){
     let n=0
     try{n=parseAmount(value)}catch{}
-    const pick=c=>{M(true);setCategory(c)}
+    const pick=c=>{M(true);setCategory(c);findCategory('')}
+    const all=allFor(kind)
+    const matches=quickMatches(kind,search||splitQuick(raw).label,all,tr)
+    const rest=all.filter(c=>!matches.includes(c))
     return <Modal visible animationType={motion?"slide":"none"} onRequestClose={close}>
      <SafeAreaView style={{flex:1,backgroundColor:paper}}>
       <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
@@ -174,15 +187,20 @@ function Editor({history,cardIds,previous,close,save,initial,accounts,motion}){ 
         <View style={{backgroundColor:soft,borderRadius:20,padding:15,gap:5}}>
          <T b size={n?26:15} c={n?(kind==='expense'?red:green):muted}>{n?(kind==='expense'?'−':'+')+money(n):'Укажите сумму и название'}</T>
          <T b>{accounts[src]}</T>
-         {!!category&&<T>{category}</T>}
+         <T b c={blue}>{category||'Выберите категорию'}</T>
+         {!!splitQuick(raw).label&&<T raw>{splitQuick(raw).label}</T>}
         </View>
+        {!!matches.length&&<Choices items={matches.slice(0,5).map(c=>[c,c])} value={category} onChange={pick}/>}
         <Button active label="Сохранить" disabled={!n||!category} onPress={submit}/>
         {!!error&&<T c={red}>{error}</T>}
         <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:6}}>
          <Choices items={options.filter(([i])=>cardIds.includes(i))} value={src} onChange={i=>{setSrc(i);if(i===dst)setDst(src)}}/>
         </ScrollView>
         {!!category&&!manual&&<T size={13} c={muted}>Подсказка по названию и истории</T>}
-        {kind==='expense'?<ExpensePicker value={category} select={pick} previous={previous}/>:<Choices items={categories.income.map(c=>[c,c])} value={category} onChange={pick}/>}
+        <T b>Все категории</T>
+        <TextInput style={field} value={search} onChangeText={findCategory} placeholder={tr('Поиск категории')} placeholderTextColor={muted} clearButtonMode="while-editing"/>
+        {!!search.trim()&&!matches.length&&<T c={muted}>Категория не найдена</T>}
+        <Choices items={(search.trim()?matches:[...matches,...rest]).map(c=>[c,c])} value={category} onChange={pick}/>
         <Button label="Полная форма" onPress={()=>F(false)}/>
        </ScrollView>
       </KeyboardAvoidingView>
@@ -1102,6 +1120,41 @@ function WalletScreen(){
   function go(i){addDep(false);setTab(i);setShowAdd(false);scroll.current?.scrollTo({y:0,animated:false})}
   const cardIds=accounts.map((_,i)=>i).filter(i=>i<=1||(i>=4&&!ids.includes(i)))
   const activeCard=cardIds.includes(prefs.activeCard)?prefs.activeCard:0
+  const quickOpen=useRef(null)
+  quickOpen.current=()=>{
+    if(edit)return
+    const src=cardIds.find(i=>accounts[i]==='Kaspi Gold')??activeCard
+    lock.current=false
+    setEdit(old=>old||{kind:'expense',src,dst:src===1?0:1,fast:true})
+  }
+  useEffect(()=>{
+    if(Platform.OS!=='ios')return
+    let live=true,sub,last=''
+    const route=url=>{if(live&&url==='saldora://quick/kaspi')quickOpen.current()}
+    const link=Linking.addEventListener('url',e=>route(e.url))
+    Linking.getInitialURL().then(route).catch(()=>{})
+    try{
+      const api=require('expo-notifications')
+      const receive=response=>{
+        const id=response?.notification?.request?.identifier
+        if(!live||!id?.startsWith('saldora-quick-')||id===last)return
+        last=id
+        quickOpen.current()
+        api.clearLastNotificationResponseAsync?.().catch(()=>{})
+      }
+      sub=api.addNotificationResponseReceivedListener(receive)
+      api.getLastNotificationResponseAsync().then(receive).catch(()=>{})
+    }catch{}
+    return ()=>{live=false;link.remove();sub?.remove()}
+  },[])
+  async function testQuick(){
+    try{
+      const api=require('expo-notifications')
+      if(!(await api.requestPermissionsAsync()).granted)throw Error(tr('Разрешите уведомления в настройках iPhone'))
+      await api.scheduleNotificationAsync({identifier:'saldora-quick-'+Date.now(),content:{title:'SALDORA · '+tr('Записать расход?'),body:tr('Нажмите для быстрого ввода'),sound:'default'},trigger:{type:api.SchedulableTriggerInputTypes.TIME_INTERVAL,seconds:8}})
+      Alert.alert('SALDORA',tr('Сверните приложение. Через 8 секунд придёт уведомление.'))
+    }catch(e){Alert.alert('SALDORA',e.message)}
+  }
   const balance=i=>data.balances[i]
   const acct=tab===2?dep:tab===9?3:null
   const kind=tab===5?'income':tab===6?'expense':null
@@ -1197,7 +1250,7 @@ function WalletScreen(){
   {[10,11,12,13].includes(tab)&&<Organizer key={tab+'-'+month} id={tab} {...{prefs,update,month,motion,accounts,cardIds,activeCard,db,read,setRows,setPrefs,ids}}/>}
   {tab===9&&<Tracker key={tab+'-'+month} id={tab} {...{prefs,update,month,motion}}/>}
   <Bank visible={tab===14} {...{db,read,setRows,accounts,ids}}/>
-  {tab===14&&<><Backups {...{db,setPrefs,setRows,read}}/>
+  {tab===14&&<>{Platform.OS==='ios'&&<Button active label="Проверить уведомление" onPress={testQuick}/>}<Backups {...{db,setPrefs,setRows,read}}/>
   <Panel><T b>Язык / Тіл</T><Choices items={[['ru','Русский'],['kk','Қазақша']]} value={prefs.lang||'ru'} onChange={lang=>update({lang})}/></Panel>
    <Studio prefs={prefs} update={update}/>
    <Panel><View style={line}><T b>Анимация</T><Switch disabled={reduced} value={motion} onValueChange={v=>update({motion:v})}/></View>
@@ -1237,6 +1290,8 @@ export default function App(){return <SafeAreaProvider><ScreenGuard><WalletScree
 
 let kazakh=false
 const kk={
+ 'Все категории':'Барлық санаттар','Поиск категории':'Санатты іздеу','Категория не найдена':'Санат табылмады','Выберите категорию':'Санатты таңдаңыз',
+ 'Проверить уведомление':'Хабарландыруды тексеру','Записать расход?':'Шығысты жазасыз ба?','Нажмите для быстрого ввода':'Жылдам енгізу үшін басыңыз','Сверните приложение. Через 8 секунд придёт уведомление.':'Қолданбаны кішірейтіңіз. 8 секундтан кейін хабарландыру келеді.',
  'Быстрый ввод':'Жылдам енгізу','Например, кофе 950':'Мысалы, кофе 950','Полная форма':'Толық нысан','Укажите сумму и название':'Сома мен атауды енгізіңіз','Подсказка по названию и истории':'Атау мен тарих бойынша ұсыныс',
  'Сумма цели (необязательно)':'Мақсат сомасы (міндетті емес)','Осталось вернуть':'Қалған қарыз','Разовые траты на месяц':'Айлық бір реттік шығындар','К оплате в этом месяце':'Осы айда төлеу керек','Снять':'Шешу','Я вернул':'Қайтардым','Мне вернули':'Маған қайтарды','Оплачено':'Төленді','Долг возвращён':'Қарыз қайтарылды','Отметить покупку':'Сатып алуды белгілеу','Откуда списать':'Қай шоттан алу керек','Куда зачислить':'Қай шотқа аудару керек','Пропущен платёж':'Төлем мерзімі өтті','Срок оплаты':'Төлеу мерзімі','Не отмечена оплата за':'Төлем белгіленбеді','Напомнить на следующий день в 09:00':'Келесі күні 09:00-де еске салу','Отключить напоминания':'Еске салуды өшіру','В накопления':'Жинаққа','Из накоплений':'Жинақтан','Возврат долга':'Қарыз қайтару',
  'Уже накопленное вводите отдельно от денег на картах. Пополнение уменьшит свободный остаток.':'Жинақты картадағы ақшадан бөлек енгізіңіз. Толтырғанда қолжетімді қалдық азаяды.','При возврате выберите карту или наличные. Возврат изменит баланс без записи в доходы или расходы.':'Қайтарғанда картаны немесе қолма-қол ақшаны таңдаңыз. Қалдық өзгереді, кіріс пен шығыс өзгермейді.','Подарки, поездки и покупки. Сумма попадёт в расходы только после оплаты.':'Сыйлықтар, сапарлар мен заттар. Сома төлемнен кейін ғана шығысқа қосылады.','Укажите день месяца. В коротком месяце платёж переносится на последний день. Отмечайте оплату вручную.':'Ай күнін таңдаңыз. Қысқа айда төлем соңғы күнге ауысады. Төлемді қолмен белгілеңіз.',
