@@ -165,9 +165,12 @@ const pages=[
  ['Доходы',ArrowDownLeft,'Все поступления'],['Расходы',ArrowUpRight,'Покупки по категориям'],['История',History,'Операции и переводы'],
  ['Бюджет',Gauge,'Лимит на месяц'],['Инвестиции',ChartNoAxesCombined,'Брокерский счёт и акции'],['Накопления',Target,'Цели и прогресс'],['Долги',HandCoins,'Кому и сколько'],
  ['Планы',NotebookPen,'Будущие траты'],['Регулярные платежи',CalendarDays,'Каждый месяц'],['Настройки',Settings,'Карты и анимация']]
+// Keep stored account indices intact, including legacy backups.
+function currentBank(name){return name==='Jusan'?'Alatau City Bank':name}
 const banks={
  'Карта':['#8C56FF','#4221AB'],'Kaspi Gold':['#B49868','#F4DA99','#BD9D69'],'Freedom Bank':['#175941','#10291F','#081713'],
- 'Halyk':['#12895C','#005641'],'Forte':['#AB2265','#431455'],'БЦК':['#13745E','#052939'],'Jusan':['#D64418','#8C1946'],
+ 'Halyk':['#12895C','#005641'],'Forte':['#AB2265','#431455'],'БЦК':['#13745E','#052939'],'Alatau City Bank':['#D64418','#8C1946'],
+ 'Bereke Bank':['#008057','#045849','#063338'],
  'Наличные':['#3A5279','#17243F'],'Депозит':['#975010','#46244D'],'Брокер':['#295CD9','#182055']}
 function Panel({children,style}){ const {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=usePalette();
  return <View style={[{padding:16,borderRadius:radius,backgroundColor:dark?'#FFFFFF12':surface,gap:13,elevation:dark?0:2,shadowColor:'#3C207D',shadowOffset:{width:0,height:4},shadowRadius:14,shadowOpacity:.08},style]}>{children}</View>}
@@ -188,7 +191,7 @@ function Artwork({bank}){
  <Path fill="none" d="M32 74L80 70 52 42 103 46 99 25 151 23 131 55 120 4 103 46 151 23 151 58 131 55 139 81M99 25L80 70 56 72 52 42 68 108M167 48L151 58 195 39M48 110L80 70"/>
  </G>:bank==='Forte'?<Path fill="#FF82C8" opacity=".38" d="M90 0L320 200H180L60 0M260 0L125 200H250L330 0"/>:
  bank==='БЦК'?<Path d="M200 -25L330 105 200 235M125 -25L255 105 125 235" strokeWidth="30" fill="none" stroke="#4FFCCC" opacity=".34"/>:
- Array.from({length:12},(_,i)=><Circle key={i} cx={bank==='Jusan'?225:330} cy={bank==='Jusan'?93:0} r={12+i*11} fill="none" stroke="white" opacity=".25"/>)}
+ Array.from({length:12},(_,i)=><Circle key={i} cx={bank==='Alatau City Bank'?225:330} cy={bank==='Alatau City Bank'?93:bank==='Bereke Bank'?185:0} r={12+i*11} fill="none" stroke="white" opacity=".25"/>)}
  <Rect x="20" y="62" width="43" height="32" rx="6" fill={gold?'#FFF0BD':'#D9DFE5'} stroke="#787771"/>
  <Path d="M20 72H33L36 69V62M20 83H33L36 87V94M63 72H50L47 69V62M63 83H50L47 87V94M33 72V83M50 72V83" fill="none" stroke="#968867"/>
  </Svg>
@@ -246,12 +249,17 @@ function Deck({prefs,cardIds,activeCard,accounts,balance,width,update,motion,scr
    'Halyk':'https://halyk.go.link/dzXxN',
    'БЦК':'https://bcc-kz.onelink.me/DHqP/4a2103hk',
    'Forte':'https://forteapp.onelink.me/clGL/lqvuyxon',
-   'Jusan':'https://jusan.onelink.me/FCkd/webtoapp'
+   'Alatau City Bank':'https://app.alataucitybank.kz/sFFz/?pid=fallback',
+   'Bereke Bank':'bbank://banking.berekebank.kz'
  }
  function launch(bank){
    const url=Platform.OS==='ios'?iosBankLinks[bank]:bankSites[bank]
    if(!url)return
-   return Linking.openURL(url).catch(()=>Alert.alert(tr('Не удалось открыть банк'),bank==='Jusan'?'Alatau City Bank':bank))
+   const failed=()=>Alert.alert(tr('Не удалось открыть банк'),bank)
+   return Linking.openURL(url).catch(()=>{
+     if(Platform.OS==='ios'&&bank==='Bereke Bank')return Linking.openURL('https://berekebank.onelink.me/lyyx/storelink').catch(failed)
+     failed()
+   })
  }
  function tap(i){
   clearTimeout(pending.current?.timer)
@@ -668,7 +676,7 @@ class ScreenGuard extends React.Component {
  }
 }
 const port=require('./port')
-const bankSites={'Kaspi Gold':'https://kaspi.kz/','Halyk':'https://halykbank.kz/','Freedom Bank':'https://bankffin.kz/','БЦК':'https://www.bcc.kz/','Forte':'https://forte.kz/','Jusan':'https://alataucitybank.kz/'}
+const bankSites={'Kaspi Gold':'https://kaspi.kz/','Halyk':'https://halykbank.kz/','Freedom Bank':'https://bankffin.kz/','БЦК':'https://www.bcc.kz/','Forte':'https://forte.kz/','Alatau City Bank':'https://alataucitybank.kz/','Bereke Bank':'https://berekebank.kz/ru/'}
 async function pickLocal(){
  const result=await require('expo-document-picker').getDocumentAsync({copyToCacheDirectory:true})
  if(result.canceled)return
@@ -805,7 +813,7 @@ function WalletScreen(){
   const [prefs,setPrefs]=useState(()=>JSON.parse(db.getFirstSync('SELECT value FROM preferences WHERE id=1')?.value||'{}'))
   kazakh=prefs.lang==='kk'
   const theme=palette(prefs,useColorScheme()), {ink,muted,blue,green,red,paper,soft,surface,divider,field,radius,gradient,dark}=theme
-  const slots=prefs.slots||prefs.cards||[]
+  const slots=(prefs.slots||prefs.cards||[]).map(currentBank)
   const accounts=[...original,...slots]
   const deposits={2:prefs.deposit,...prefs.deposits}
   const ids=Object.keys(deposits).map(Number)
@@ -825,7 +833,7 @@ function WalletScreen(){
       setPrefs(next);if(seed)setRows(read());selectDep(id);addDep(false);return true
     }catch{notify('Не удалось сохранить вклад');return false}
   }
-  accounts[0]=prefs.bank||original[0]
+  accounts[0]=currentBank(prefs.bank||original[0])
   function update(patch){
     const next={...prefs,...patch}
     try{db.runSync('INSERT OR REPLACE INTO preferences VALUES(1,?)',JSON.stringify(next));setPrefs(next);return true}
