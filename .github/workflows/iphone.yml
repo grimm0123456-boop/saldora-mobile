@@ -24,9 +24,11 @@ jobs:
           a.doesNotMatch(app.slice(app.indexOf('function Editor('),app.indexOf('const pages=')),/> +</)
           const code=app.slice(app.indexOf(' const iosBankLinks='),app.indexOf(' const card=i=>',app.indexOf(' const iosBankLinks=')))
           const sites=Function(app.match(/const bankSites=.*$/m)[0]+';return bankSites')()
-          const accounts=['Freedom Bank','Kaspi Gold','Halyk','БЦК','Forte','Jusan']
+          const rename=Function(app.match(/function currentBank.*$/m)[0]+';return currentBank')()
+          a.deepEqual(['Kaspi Gold','Jusan','Вклад · Jusan'].map(rename),['Kaspi Gold','Alatau City Bank','Вклад · Jusan'])
+          const accounts=['Freedom Bank','Kaspi Gold','Halyk','БЦК','Forte','Alatau City Bank','Bereke Bank']
           a.deepEqual(Object.keys(sites).sort(),accounts.slice().sort())
-          const ios=['bankffinlink://','https://kaspi.kz/','https://halyk.go.link/dzXxN','https://bcc-kz.onelink.me/DHqP/4a2103hk','https://forteapp.onelink.me/clGL/lqvuyxon','https://jusan.onelink.me/FCkd/webtoapp']
+          const ios=['bankffinlink://','https://kaspi.kz/','https://halyk.go.link/dzXxN','https://bcc-kz.onelink.me/DHqP/4a2103hk','https://forteapp.onelink.me/clGL/lqvuyxon','https://app.alataucitybank.kz/sFFz/?pid=fallback','bbank://banking.berekebank.kz']
           for(const OS of ['ios','android']){
             const urls=[],chosen=[]
             let timer
@@ -114,7 +116,7 @@ jobs:
           const source=artwork.replace(/<Svg [^>]+>/,'<svg xmlns="http://www.w3.org/2000/svg" width="330" height="200" viewBox="0 0 330 200">').replace(/<(\/?)(Svg|G|Circle|Rect|Polygon|Path)\b/g,m=>m.toLowerCase())
           const Art=new Function('React',require('esbuild').transformSync(source,{loader:'jsx'}).code+'\nreturn Artwork')(React)
           const images={}
-          for(const bank of ['Kaspi Gold','Halyk','Freedom Bank','БЦК','Forte','Jusan','other']) images[bank]=png(renderToStaticMarkup(React.createElement(Art,{bank})),660)
+          for(const bank of ['Kaspi Gold','Halyk','Freedom Bank','БЦК','Forte','Alatau City Bank','Bereke Bank','other']) images[bank]=png(renderToStaticMarkup(React.createElement(Art,{bank})),660)
           app=app.replace(artwork,()=> 'const artworkImages='+JSON.stringify(images)+'\nfunction Artwork({bank}){return <Image source={{uri:artworkImages[bank]||artworkImages.other}} resizeMode="cover" style={{position:"absolute",width:"100%",height:"100%"}}/>}\n')
           app=app.replace(/^import Svg,.*$/m,"import {Image} from 'react-native'")
           app=app.replace(/^import \{([^}]+)\} from 'lucide-react-native'/m,(_,names)=>names.split(',').map(name=>{
