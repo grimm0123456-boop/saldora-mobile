@@ -48,7 +48,7 @@ function spreadsheet(bytes){
  const strings=Array.from(xml('sharedStrings').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g),m=>plain(m[1]))
  return Array.from(xml('worksheets/sheet1').matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g),m=>{
   const row=[]
-  for(const [,col,attr,body] of m[1].replace(/<c\b[^>]*\/>/g,'').matchAll(/<c\b[^>]*?\br="([A-E])\d+"([^>]*?)>([\s\S]*?)<\/c>/g)){
+  for(const [,col,attr,body] of m[1].replace(/<c\b[^>]*\/>/g,'').matchAll(/<c\b[^>]*?\br="([A-Z])\d+"([^>]*?)>([\s\S]*?)<\/c>/g)){
    const value=plain(body)
    row[col.charCodeAt(0)-65]=/t="s"/.test(attr)?strings[+value]:value
   }
@@ -56,6 +56,7 @@ function spreadsheet(bytes){
  })
 }
 function table(rows,stocks,saved={}){
+ if(stocks)rows=stockColumns(rows)
  const list=[];let skipped=0
  for(let [a='',b='',c='',d=''] of rows){
   a=a.trim();b=b.trim();c=c.trim();d=d.trim();if(!a||/^(дата|тикер|date|ticker)$/i.test(a))continue
@@ -86,4 +87,56 @@ function mergeStocks(current,chosen){
  for(const {selected,...r} of chosen)map.set(r.name,r)
  return [...map.values()]
 }
-module.exports={message,mergeStocks,backup,check,restore,spreadsheet,table}
+function dueDate(month,day){
+ const [y,m]=month.split('-').map(Number)
+ return month+'-'+String(Math.min(+day,new Date(y,m,0).getDate())).padStart(2,'0')
+}
+function cycles(item,day,ahead=0){
+ const [y,m]=day.split('-').map(Number), result=[]
+ const start=item.start||day.slice(0,7)
+ for(let i=0;i<1200;i++){
+  const d=new Date(y,m-1+ahead-i,1)
+  const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')
+  if(key<start)break
+  if(!item.paid?.[key])result.push(dueDate(key,item.extra))
+ }
+ return result.reverse()
+}
+function goalSum(r){return (Number(r.extra)||0)+(r.moves||[]).reduce((s,m)=>s+m.delta,0)}
+function changeItem(r,action,id,amount,period){
+ if(action==='save'||action==='take'){
+  const delta=action==='take'?-amount:amount
+  const n=goalSum(r)+delta
+  if(n<0||!Number.isSafeInteger(n))throw Error('Проверьте сумму')
+  return {...r,moves:[...(r.moves||[]),{id,delta}]}
+ }
+ if(r.paid?.[period])throw Error('Уже оплачено')
+ return {...r,paid:{...r.paid,[period]:id}}
+}
+function undo(prefs,id){
+ const patch={}
+ for(const key of Object.keys(prefs).filter(k=>/^list1[013]$|^plans\d{4}-\d{2}$/.test(k))){
+  patch[key]=prefs[key].map(r=>{
+   if(r.moves?.some(m=>m.id===id)){
+    const next={...r,moves:r.moves.filter(m=>m.id!==id)}
+    if(goalSum(next)<0)throw Error('Сначала отмените снятие из цели')
+    return next
+   }
+   if(!r.paid)return r
+   return {...r,paid:Object.fromEntries(Object.entries(r.paid).filter(([,v])=>v!==id))}
+  })
+ }
+ return {...prefs,...patch}
+}
+function stockColumns(rows){
+ const labels=rows.map(row=>row.map(v=>String(v||'').trim().toLowerCase()))
+ const i=labels.findIndex(row=>row.some(c=>/^(тикер|ticker|symbol|код бумаги)$/.test(c)))
+ if(i<0)return rows
+ const h=labels[i],idx=re=>h.findIndex(c=>re.test(c))
+ const t=idx(/^(тикер|ticker|symbol|код бумаги)$/),q=idx(/^(количество|кол-во|quantity|qty|shares)(\s|,|$)/)
+ const p=idx(/^(текущая цена|рыночная цена|цена за акцию|цена|last price|market price|price)(,?\s*(₸|kzt|тг|тенге))?$/)
+ const currency=idx(/^(валюта|currency|валюта цены)$/)
+ if(q<0||p<0)throw Error('Нужны тикер, количество и цена за акцию в тенге')
+ return rows.slice(i+1).map(row=>[row[t],row[q],currency>=0&&!/^(kzt|тг|₸|тенге)$/i.test(String(row[currency]||'').trim())?'':row[p]])
+}
+module.exports={cycles,goalSum,undo,changeItem,dueDate,message,mergeStocks,backup,check,restore,spreadsheet,table}
